@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import { execute, lastReceipt, type ExecuteOptions } from './execute.ts';
-import { compare, estimateGrowth, inside, loadScans, pickBaseline, saveScan } from './history.ts';
+import { compare, estimateGrowth, inside, isBroad, loadScans, pickBaseline, saveScan } from './history.ts';
 import { plan, type PlanOptions } from './plan.ts';
 import { KINDS } from './projects.ts';
 import { mac, thisPlatform, type Platform } from './platform.ts';
@@ -329,7 +329,7 @@ function biggest(folders: Record<string, { bytes: number }>, root: string): [str
     if (chosen.length === 10) break;
     const { bytes } = folders[path]!;
     const depth = path.slice(root.length).split(sep).length - 1;
-    const tooBroad = depth < 2 && paths.some(other => other !== path && inside(other, path));
+    const tooBroad = (depth < 2 || isBroad(path, root)) && paths.some(other => other !== path && inside(other, path));
     const heldByChild = paths.some(other => other !== path && inside(other, path) && folders[other]!.bytes >= 0.8 * bytes);
     if (tooBroad || heldByChild || chosen.some(([done]) => inside(path, done))) continue;
     chosen.push([path, bytes]);

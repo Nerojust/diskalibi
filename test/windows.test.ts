@@ -173,3 +173,11 @@ test('names the deepest folder that explains the size', async t => {
   await put(join(home, 'work/app/cache/a'), 20 * MB);
   assert.ok((await say(home, [])).text.includes(`  ${join('~', 'work/app/cache')}\n`));
 });
+
+test('names the app behind the size, not all of AppData', async t => {
+  const home = await tempHome(t);
+  for (const name of ['Local/One', 'Local/Two', 'Roaming/Three']) await put(join(home, 'AppData', name, 'a'), 101 * MB);
+  const { text } = await say(home, []);
+  for (const name of ['Local/One', 'Local/Two', 'Roaming/Three']) assert.equal(text.split(`${join('~/AppData', name)}\n`).length, 3, `${name}, as grown and as big`);
+  assert.doesNotMatch(text, /AppData([\\/](Local|Roaming))?\n/);
+});

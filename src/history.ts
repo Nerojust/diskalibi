@@ -52,12 +52,15 @@ export function compare(before: Scan, after: Scan): Growth[] {
 
 export const estimateGrowth = (scan: Scan): Growth[] => causes(scan, (_, folder) => folder.recentBytes, true);
 
+/** Folders that hold a bit of everything, so naming them helps nobody. */
+const BROAD = ['.', 'Library', 'AppData', join('AppData', 'Local'), join('AppData', 'Roaming')];
+export const isBroad = (path: string, root: string): boolean => BROAD.some(name => path === join(root, name));
+
 /** Names the deepest folder that explains most of each increase. */
 function causes(scan: Scan, grew: (path: string, folder: Folder) => number, estimated: boolean): Growth[] {
   const growth = new Map<string, number>();
   for (const [path, folder] of Object.entries(scan.folders)) {
-    // "Your home folder grew" helps nobody, so start one level down.
-    if (!folder.complete || path === scan.root || path === join(scan.root, 'Library')) continue;
+    if (!folder.complete || isBroad(path, scan.root)) continue;
     const bytes = grew(path, folder);
     if (bytes >= WORTH_REPORTING) growth.set(path, bytes);
   }
