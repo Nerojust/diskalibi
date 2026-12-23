@@ -32,7 +32,7 @@ export const width = (text: string): number => {
 const pad = (text: string, to: number): string => text + ' '.repeat(Math.max(0, to - width(text)));
 
 /** Too small to see what is being chosen. */
-export const tooSmall = (rows: number, columns: number): boolean => rows < 10 || columns < 40;
+export const tooSmall = (rows: number, columns: number): boolean => rows < 12 || columns < 40;
 
 /** Cut to a width, keeping the end, which is the useful part of a path. */
 function fit(text: string, most: number, keep: 'start' | 'end' = 'start'): string {
@@ -45,8 +45,8 @@ function fit(text: string, most: number, keep: 'start' | 'end' = 'start'): strin
   return keep === 'start' ? `${letters.join('')}…` : `…${letters.join('')}`;
 }
 
-export type Picker = { items: Item[]; cursor: number; top: number };
-export type View = { home: string; rows: number; columns: number; paint: Paint; trash: boolean };
+export type Picker = { items: Item[]; cursor: number; top: number; trash: boolean };
+export type View = { home: string; rows: number; columns: number; paint: Paint };
 
 /** Applies one key. Returns a value only when the person is finished. */
 export function press(state: Picker, key: string): 'continue' | 'cancel' | undefined {
@@ -66,11 +66,13 @@ export function press(state: Picker, key: string): 'continue' | 'cancel' | undef
     }
     case 'a': {
       // Items that need a decision are only ever ticked one at a time.
-      const any = items.some(item => item.selected);
-      for (const item of items) item.selected = !any && !item.review;
+      const safe = items.filter(item => !item.review);
+      if (safe.every(item => item.selected)) for (const item of items) item.selected = false;
+      else for (const item of safe) item.selected = true;
       return undefined;
     }
-    case 'return': case 'enter': return 'continue';
+    case 't': state.trash = !state.trash; return undefined;
+    case 'return': case 'enter': return items.some(item => item.selected) ? 'continue' : undefined;
     case 'q': case 'escape': case 'ctrl-c': return 'cancel';
     default: return undefined;
   }
@@ -78,8 +80,8 @@ export function press(state: Picker, key: string): 'continue' | 'cancel' | undef
 
 /** The whole screen as lines, never taller or wider than the window. */
 export function renderPicker(state: Picker, view: View): string[] {
-  const { home, rows, columns, paint, trash } = view;
-  const { items, cursor } = state;
+  const { home, rows, columns, paint } = view;
+  const { items, cursor, trash } = state;
   if (tooSmall(rows, columns)) return ['Please make', 'this window', 'larger.'].slice(0, rows).map(text => text.slice(0, columns));
   const chosen = items.filter(item => item.selected);
   const largest = Math.max(1, ...items.map(item => item.bytes));
@@ -104,6 +106,7 @@ export function renderPicker(state: Picker, view: View): string[] {
     list.push(`${here ? paint.cyan('›') : ' '} ${mark} ${here ? paint.bold(name) : name} ${amount}${meter}`);
   });
 
+  const option = (on: boolean, text: string, color: (text: string) => string) => (on ? color(paint.bold(`● ${text}`)) : paint.dim(`○ ${text}`));
   const rule = paint.dim('─'.repeat(columns));
   const current = items[cursor];
   const path = current ? (current.path.startsWith(`${home}/`) ? `~${current.path.slice(home.length)}` : current.path) : '';
@@ -113,8 +116,9 @@ export function renderPicker(state: Picker, view: View): string[] {
     `  ${paint.dim(fit(current ? `${current.why}.` : '', columns - 2))}`,
     `  ${(current?.review ? paint.yellow : paint.dim)(fit(current ? `${current.cost}.` : '', columns - 2))}`,
     rule,
-    `  ${paint.bold(fit(`${count(chosen)} selected, ${size(total(chosen))}, ${trash ? 'to move to the Trash' : 'to delete permanently'}`, columns - 2))}`,
-    `  ${paint.dim(fit('↑↓ move   space select   a all/none   enter continue   q quit', columns - 2))}`,
+    `  ${chosen.length ? paint.bold(fit(`${count(chosen)} selected, ${size(total(chosen))}`, columns - 2)) : paint.dim(fit('Nothing selected yet', columns - 2))}`,
+    `  ${option(!trash, columns < 60 ? 'Delete' : 'Delete permanently', paint.red)}   ${option(trash, columns < 60 ? 'Trash' : 'Move to Trash', paint.green)}   ${paint.dim('t to switch')}`,
+    `  ${paint.dim(fit('↑↓ move   space select   a all   enter continue   q quit', columns - 2))}`,
   ];
   const header = rows >= 20 ? [`${paint.bold('diskalibi')}  ${paint.dim('by Nerojust')}`, ''] : [];
 

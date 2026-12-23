@@ -57,24 +57,27 @@ async function withCaches(t: TestContext) {
 }
 const exists = (path: string) => access(path).then(() => true, () => false);
 
+/** Chooses everything that can be rebuilt, like pressing "a" then Enter. */
+const pickAll = (trash = false): Io['pick'] => async items => {
+  for (const item of items) item.selected = !item.review;
+  return { trash };
+};
+
 test('answering anything but y removes nothing', async t => {
   const { home, gradle } = await withCaches(t);
-  for (const answer of ['', 'n', 'nope', '99']) {
-    let asked = 0;
-    const { code, text } = await run(home, ['clean', '--all'], { overrides: quiet, ask: async () => (asked++ ? '' : answer) });
+  for (const answer of ['', 'n', 'nope', '99', 'a']) {
+    const { code, text } = await run(home, ['clean', '--all'], { overrides: quiet, pick: pickAll(), ask: async () => answer });
     assert.equal(code, 0);
     assert.match(text, /Nothing was removed/);
   }
   assert.equal(await exists(gradle), true);
 });
 
-test('typing a number unticks that item, then y removes the rest', async t => {
-  const { home, gradle, chrome } = await withCaches(t);
-  const answers = ['1', 'y'];
-  const { code, text } = await run(home, ['clean', '--all'], { overrides: quiet, ask: async () => answers.shift()! });
+test('y removes what was chosen, and the receipt can be shown again', async t => {
+  const { home, gradle } = await withCaches(t);
+  const { code, text } = await run(home, ['clean', '--all'], { overrides: quiet, pick: pickAll(), ask: async () => 'y' });
   assert.equal(code, 0);
-  assert.equal(await exists(gradle), true);
-  assert.equal(await exists(chrome), false);
+  assert.equal(await exists(gradle), false);
   assert.match(text, /Expected .* measured/);
   assert.match((await run(home, ['receipt'])).text, /Expected .* measured/);
 });
@@ -141,18 +144,28 @@ test('the byline is dimmed only when colour is on', async t => {
 test('says plainly that removal is permanent, and deletes for good', async t => {
   const { home, gradle } = await withCaches(t);
   let question = '';
-  const { text } = await run(home, ['clean', '--all'], { overrides: quiet, ask: async asked => { question = asked; return 'y'; } });
+  const { text } = await run(home, ['clean', '--all'], { overrides: quiet, pick: pickAll(), ask: async asked => { question = asked; return 'y'; } });
   assert.match(question, /Permanently delete .*cannot be undone/s);
   assert.equal(await exists(gradle), false);
   assert.doesNotMatch(text, /Trash/);
 });
 
-test('--trash moves items to the Trash instead', async t => {
-  const { home } = await withCaches(t);
+test('choosing the Trash moves everything there, tool caches included', async t => {
+  const { home, gradle } = await withCaches(t);
+  await put(join(home, '.npm/_cacache/file'), 2 * MB);
   let question = '';
-  const { text } = await run(home, ['clean', '--all', '--trash'], { overrides: quiet, ask: async asked => { question = asked; return 'y'; } });
-  assert.match(question, /Move .* to the Trash/s);
-  assert.match(text, /when you empty the Trash/);
+  const { text } = await run(home, ['clean', '--all'], { overrides: quiet, pick: pickAll(true), ask: async asked => { question = asked; return 'y'; } });
+  assert.match(question, /Move 3 items .* to the Trash/s);
+  assert.match(text, /Expected 0 MB.*when you empty the Trash/s);
+  assert.equal(await exists(gradle), false);
+});
+
+test('--trash starts the checklist on the Trash, and works in scripts', async t => {
+  const { home } = await withCaches(t);
+  let started: boolean | undefined;
+  await run(home, ['clean', '--all', '--trash'], { overrides: quiet, ask: async () => 'n', pick: async (_, trash) => { started = trash; return undefined; } });
+  assert.equal(started, true);
+  assert.match((await run(home, ['clean', '--trash', '--yes', '--rule', 'gradle'], { overrides: quiet })).text, /when you empty the Trash/);
 });
 
 test('Ctrl-C at the question removes nothing and exits 130', async t => {
@@ -216,7 +229,7 @@ test('scripts are never asked about access', async t => {
 
 test('with the checklist, removal still needs a final y', async t => {
   const { home, gradle, chrome } = await withCaches(t);
-  const pick: Io['pick'] = async items => { items.find(item => item.ruleId === 'chrome')!.selected = false; return true; };
+  const pick: Io['pick'] = async items => { items.find(item => item.ruleId === 'gradle')!.selected = true; return { trash: false }; };
   let question = '';
   await run(home, ['clean', '--all'], { overrides: quiet, pick, ask: async asked => { question = asked; return ''; } });
   assert.match(question, /Permanently delete 1 item .*cannot be undone/s);
@@ -228,7 +241,7 @@ test('with the checklist, removal still needs a final y', async t => {
 
 test('leaving the checklist removes nothing and asks nothing', async t => {
   const { home, gradle } = await withCaches(t);
-  const { text } = await run(home, ['clean', '--all'], { overrides: quiet, pick: async () => false, ask: async () => assert.fail('asked') });
+  const { text } = await run(home, ['clean', '--all'], { overrides: quiet, pick: async () => undefined, ask: async () => assert.fail('asked') });
   assert.match(text, /Nothing was removed/);
   assert.equal(await exists(gradle), true);
 });
@@ -237,7 +250,7 @@ test('the last look lists every item that needs a decision, with its warning', a
   const home = await tempHome(t);
   for (let i = 0; i < 15; i++) await put(join(home, `Library/Application Support/com.gone${i}.app/x`), 2 * MB);
   const overrides = { ...quiet, plan: { ...quiet!.plan, installedIds: async () => ['com.other.app'] } };
-  const pick: Io['pick'] = async items => { for (const item of items) item.selected = true; return true; };
+  const pick: Io['pick'] = async items => { for (const item of items) item.selected = true; return { trash: false }; };
   const { text } = await run(home, ['clean', '--all'], { overrides, pick, ask: async () => 'n' });
   for (let i = 0; i < 15; i++) assert.match(text, new RegExp(`com\\.gone${i}\\.app`));
   assert.equal(text.match(/cannot be recovered/g)?.length, 15);

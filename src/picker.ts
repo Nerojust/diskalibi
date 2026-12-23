@@ -8,13 +8,13 @@ const CLOSE = '\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[?1049l';
 /** Keys pressed before the list could be seen are not answers to it. */
 const IGNORE_MS = 300;
 
-/** Full-screen checklist. Resolves true only when the person chooses to continue. */
-export function pick(items: Item[], options: { home: string; color: boolean; trash: boolean; signal: AbortSignal; stop: () => void }): Promise<boolean> {
+/** Full-screen checklist. Resolves with the choice, or undefined when the person leaves. */
+export function pick(items: Item[], options: { home: string; color: boolean; trash: boolean; signal: AbortSignal; stop: () => void }): Promise<{ trash: boolean } | undefined> {
   const { stdin, stdout } = process;
-  const state: Picker = { items, cursor: 0, top: 0 };
+  const state: Picker = { items, cursor: 0, top: 0, trash: options.trash };
   const paint = painter(options.color);
   const draw = () => {
-    const lines = renderPicker(state, { home: options.home, rows: stdout.rows || 24, columns: stdout.columns || 80, paint, trash: options.trash });
+    const lines = renderPicker(state, { home: options.home, rows: stdout.rows || 24, columns: stdout.columns || 80, paint });
     stdout.write(`\x1b[H${lines.map(line => `${line}\x1b[K`).join('\n')}\x1b[J`);
   };
   return new Promise((resolve, reject) => {
@@ -32,7 +32,7 @@ export function pick(items: Item[], options: { home: string; color: boolean; tra
       restore();
       settle();
     };
-    const onCancel = () => finish(() => resolve(false));
+    const onCancel = () => finish(() => resolve(undefined));
     const onKey = (_: string | undefined, key: Key) => {
       try {
         const name = key.ctrl ? `ctrl-${key.name}` : key.name ?? '';
@@ -43,7 +43,7 @@ export function pick(items: Item[], options: { home: string; color: boolean; tra
         if (pasting || Date.now() - shown < IGNORE_MS) return;
         if (tooSmall(stdout.rows || 24, stdout.columns || 80) && !leaving) return;
         const result = press(state, name);
-        if (result) finish(() => resolve(result === 'continue'));
+        if (result) finish(() => resolve(result === 'continue' ? { trash: state.trash } : undefined));
         else draw();
       } catch (error) {
         finish(() => reject(error));

@@ -19,9 +19,10 @@ npx diskalibi receipt    # what the last cleanup really freed
 `clean` asks before searching Desktop, Documents, Downloads, Movies and Music, and macOS may then ask you to allow it. `--all` says yes in advance. If macOS blocks a folder, diskalibi names it and offers to open the Full Disk Access settings. It never asks for your password.
 
 ## What it promises
-- Nothing is removed until you confirm. Items that need your decision start unticked.
-- What you confirm is deleted permanently, so the space comes back straight away. Use `--trash` if you want an undo.
-- A build folder is left alone if git tracks or does not ignore anything in it, or if another git project is inside. It starts unticked if it holds finished apps, keys, databases, documents or files the build may not have made.
+- Nothing starts selected, and nothing is removed until you choose it and confirm.
+- You choose what happens: delete permanently, which gives the space back straight away, or press `t` to move items to the Trash, which you can undo.
+- `a` selects everything that can be rebuilt. Items that need your decision are only ever selected one at a time.
+- A build folder is left alone if git tracks or does not ignore anything in it, or if another git project is inside. It is listed under "needs your decision" if it holds finished apps, keys, databases, documents or files the build may not have made.
 - `node_modules` and `Pods` are the exception: packages ship files like that, so they are not checked for them. Any edits you made inside those two are lost.
 - Anything changed, copied or unpacked in the last 14 days is left alone, as is a known cache whose tool is running. Both are checked again just before removal.
 - It never follows links, never touches another disk or a connected iPhone, and never asks for your password.
@@ -38,7 +39,7 @@ Exit codes: 0 finished, 1 something could not be removed, 2 nothing done (wrong 
 
 ## Known limits
 - The first run has no history, so growth is estimated from file creation dates.
-- With `--trash`, space comes back only when you empty the Trash, and caches cleared by their own tool (npm and Yarn) are left out.
+- With the Trash, space comes back only when you empty the Trash.
 - `npx` uses npm's cache while it runs diskalibi, so that cache is skipped. Install with `npm install -g diskalibi` to clean it.
 - Custom cache locations are not detected.
 
@@ -46,7 +47,8 @@ Exit codes: 0 finished, 1 something could not be removed, 2 nothing done (wrong 
 ```ts
 import { plan, execute } from 'diskalibi';
 const { items } = await plan({ home: process.env.HOME! });
-const receipt = await execute(items.filter(item => item.selected && item.ruleId === 'gradle'), { home: process.env.HOME! });
+const chosen = items.filter(item => item.ruleId === 'gradle' && !item.review).map(item => ({ ...item, selected: true }));
+const receipt = await execute(chosen, { home: process.env.HOME! });
 ```
 
 `execute` skips items that are not `selected`. Otherwise it trusts what it is given, so only pass it items from `plan`.

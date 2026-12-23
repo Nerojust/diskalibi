@@ -7,42 +7,65 @@ import { bar, painter, press, renderPicker, tooSmall, width, type Picker } from 
 const MB = 1_000_000;
 const item = (name: string, review = false, bytes = MB): Item => ({
   ruleId: 'r', name, path: `/h/work/${name}`, within: '/h/work', bytes, why: 'Why', cost: 'Cost', action: { type: 'delete' },
-  identity: { dev: 1, ino: 1 }, newest: 0, processes: [], selected: !review, review, upTo: false,
+  identity: { dev: 1, ino: 1 }, newest: 0, processes: [], selected: false, review, upTo: false,
 });
-const start = (items: Item[]): Picker => ({ items, cursor: 0, top: 0 });
+const start = (items: Item[]): Picker => ({ items, cursor: 0, top: 0, trash: false });
 const many = () => [...Array.from({ length: 60 }, (_, i) => item(`build-${i}`)), ...Array.from({ length: 20 }, (_, i) => item(`maybe-${i}`, true))];
-const view = { home: '/h', rows: 24, columns: 80, paint: painter(false), trash: false };
+const view = { home: '/h', rows: 24, columns: 80, paint: painter(false) };
 
 test('space changes only the highlighted item', () => {
   const state = start([item('a'), item('b'), item('c', true)]);
   press(state, 'down');
   press(state, 'space');
-  assert.deepEqual(state.items.map(i => i.selected), [true, false, false]);
+  assert.deepEqual(state.items.map(i => i.selected), [false, true, false]);
   press(state, 'space');
-  assert.deepEqual(state.items.map(i => i.selected), [true, true, false]);
+  assert.deepEqual(state.items.map(i => i.selected), [false, false, false]);
 });
 
-test('"a" never ticks something that needs a decision', () => {
+test('"a" selects everything that can be rebuilt, never what needs a decision', () => {
   const state = start([item('a'), item('b'), item('c', true)]);
   press(state, 'a');
-  assert.deepEqual(state.items.map(i => i.selected), [false, false, false]);
-  press(state, 'a');
   assert.deepEqual(state.items.map(i => i.selected), [true, true, false]);
 });
 
-test('"a" clears ticks everywhere, including ones you chose', () => {
-  const state = start([item('a'), item('c', true)]);
-  state.items[1]!.selected = true;
+test('"a" completes a partial choice, and clears a complete one', () => {
+  const state = start([item('a'), item('b'), item('c', true)]);
+  press(state, 'space');
+  state.items[2]!.selected = true;
   press(state, 'a');
-  assert.deepEqual(state.items.map(i => i.selected), [false, false]);
+  assert.deepEqual(state.items.map(i => i.selected), [true, true, true]);
+  press(state, 'a');
+  assert.deepEqual(state.items.map(i => i.selected), [false, false, false]);
 });
 
-test('enter continues; q, escape and ctrl-c cancel; other keys do nothing', () => {
+test('with only items that need a decision, "a" can still clear them', () => {
+  const state = start([item('c', true)]);
+  press(state, 'a');
+  assert.equal(state.items[0]!.selected, false);
+  press(state, 'space');
+  press(state, 'a');
+  assert.equal(state.items[0]!.selected, false);
+});
+
+test('t switches between deleting for good and the Trash, and both are always shown', () => {
   const state = start([item('a')]);
+  const text = () => renderPicker(state, view).join('\n');
+  assert.match(text(), /● Delete permanently +○ Move to Trash/);
+  press(state, 't');
+  assert.equal(state.trash, true);
+  assert.match(text(), /○ Delete permanently +● Move to Trash/);
+  press(state, 't');
+  assert.equal(state.trash, false);
+});
+
+test('enter does nothing until something is selected', () => {
+  const state = start([item('a')]);
+  assert.equal(press(state, 'return'), undefined);
+  assert.match(renderPicker(state, view).join('\n'), /Nothing selected/);
+  press(state, 'space');
   assert.equal(press(state, 'return'), 'continue');
   for (const key of ['q', 'escape', 'ctrl-c']) assert.equal(press(state, key), 'cancel');
   for (const key of ['y', 'x', 'up', 'down', '']) assert.equal(press(state, key), undefined);
-  assert.equal(state.cursor, 0);
   assert.equal(state.items[0]!.selected, true);
 });
 
@@ -61,12 +84,10 @@ test('always fits the window and shows the highlighted item', () => {
   }
 });
 
-test('shows where the highlighted item is, what it costs, and that removal is permanent', () => {
+test('shows where the highlighted item is and what it costs', () => {
   const text = renderPicker(start([item('a')]), view).join('\n');
   assert.match(text, /~\/work\/a/);
   assert.match(text, /Cost/);
-  assert.match(text, /permanently/i);
-  assert.match(renderPicker(start([item('a')]), { ...view, trash: true }).join('\n'), /Trash/);
 });
 
 test('file names cannot control the terminal', () => {

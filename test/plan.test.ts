@@ -18,7 +18,7 @@ test('offers an unused cache, ticked, with its cost', async t => {
   const { items } = await make(home);
   assert.equal(items.length, 1);
   assert.equal(items[0]!.ruleId, 'gradle');
-  assert.equal(items[0]!.selected, true);
+  assert.equal(items[0]!.review, false);
   assert.deepEqual(items[0]!.action, { type: 'delete' });
   assert.ok(items[0]!.bytes >= 2 * MB && items[0]!.cost);
 });
@@ -126,7 +126,7 @@ test('old large files, installers and app caches are offered for review only', a
     ['app-caches com.acme.app', 'installers tool.dmg', 'large-files film.mov']);
   for (const item of items) {
     assert.equal(item.review, true);
-    assert.equal(item.selected, false);
+    assert.equal(!item.review, false);
     assert.deepEqual(item.action, { type: 'delete' });
   }
 });
@@ -140,7 +140,7 @@ test('leftovers from removed apps are offered for review only', async t => {
   const { items } = await make(home, { installedIds: async () => ['com.other.app'] });
   assert.deepEqual(items.map(item => basename(item.path)), ['com.gone.app']);
   assert.equal(items[0]!.ruleId, 'app-leftovers');
-  assert.equal(items[0]!.selected, false);
+  assert.equal(items[0]!.review, true);
   assert.equal(items[0]!.review, true);
   assert.deepEqual(items[0]!.action, { type: 'delete' });
 });
@@ -157,16 +157,6 @@ test('caches skipped because a tool is running come first, with their size', asy
 
 test('Gradle build folders warn about finished apps inside', () => {
   assert.match(KINDS.find(kind => kind.id === 'gradle-build')!.cost, /APK/);
-});
-
-test('trash option sends items to the Trash and leaves out command rules', async t => {
-  const home = await tempHome(t);
-  await put(join(home, '.gradle/caches/8.1/file'), 2 * MB);
-  await put(join(home, '.npm/_cacache/file'), 2 * MB);
-  await age(home, 20);
-  const { items, skipped } = await make(home, { trash: true });
-  assert.deepEqual(items.map(item => [item.ruleId, item.action.type]), [['gradle', 'trash']]);
-  assert.match(skipped[0]!.reason, /only delete permanently/);
 });
 
 test('leaves alone a build folder with files tracked by git', async t => {
@@ -239,7 +229,7 @@ test('finished apps and crash-report files make a build folder need a decision',
   await put(join(home, 'rust/target/release/bundle/dmg/App.dmg'), 2 * MB);
   for (const file of ['Cargo.toml', 'Cargo.lock', 'target/CACHEDIR.TAG']) await put(join(home, 'rust', file), 10);
   const { items } = await make(home);
-  assert.deepEqual(items.filter(item => item.selected).map(item => item.name), ['Gradle build: plain']);
+  assert.deepEqual(items.filter(item => !item.review).map(item => item.name), ['Gradle build: plain']);
   assert.equal(items.filter(item => item.review).length, files.length + 1);
   for (const item of items.filter(other => other.review)) assert.match(item.cost, /^Contains /);
 });
@@ -249,7 +239,7 @@ test('a build folder holding something Gradle does not make needs a decision', a
   await gradle(home, 'app', 'intermediates/x');
   await put(join(home, 'app/build/handmade.psd'), 10);
   const { items } = await make(home);
-  assert.equal(items[0]!.selected, false);
+  assert.equal(items[0]!.review, true);
   assert.match(items[0]!.cost, /handmade\.psd/);
 });
 
@@ -334,7 +324,7 @@ test('"debug" in an app\'s name does not make its release disposable', async t =
   await gradle(home, 'b', 'outputs/apk/prod/debug-tool.apk');
   await gradle(home, 'c', 'outputs/apk/demoDebug/x.apk');
   const { items } = await make(home);
-  assert.deepEqual(items.map(item => [item.name, item.selected]).sort(), [['Gradle build: a', false], ['Gradle build: b', false], ['Gradle build: c', true]]);
+  assert.deepEqual(items.map(item => [item.name, !item.review]).sort(), [['Gradle build: a', false], ['Gradle build: b', false], ['Gradle build: c', true]]);
 });
 
 test('keys, databases and documents make a build folder need a decision, even in debug', async t => {
@@ -352,7 +342,7 @@ test('keys, databases and documents make a build folder need a decision, even in
   const { items } = await make(home);
   assert.equal(items.length, 9);
   for (const item of items) {
-    assert.equal(item.selected, false, item.path);
+    assert.equal(!item.review, false, item.path);
     assert.match(item.cost, /^Contains /, item.path);
   }
 });
@@ -365,7 +355,7 @@ test('ordinary build output stays ticked', async t => {
   await put(join(home, 'js/node_modules/psl/.env'), 2 * MB);
   for (const file of ['package.json', 'yarn.lock']) await put(join(home, 'js', file), 10);
   const { items } = await make(home);
-  assert.deepEqual(items.map(item => item.selected), [true, true, true]);
+  assert.deepEqual(items.map(item => !item.review), [true, true, true]);
 });
 
 test('says that edits inside node_modules and Pods are lost', () => {
@@ -400,5 +390,13 @@ test('finished apps in Xcode build data need a decision; debug builds do not', a
   await put(join(home, 'Library/Developer/Xcode/DerivedData/B/Build/Products/Debug-iphonesimulator/B.app/B'), 2 * MB);
   await put(join(home, 'Library/Developer/Xcode/DerivedData/B/SourcePackages/checkouts/lib/.git/x'), 10);
   const { items } = await make(home);
-  assert.deepEqual(items.map(item => [basename(item.path), item.selected]).sort(), [['A', false], ['B', true]]);
+  assert.deepEqual(items.map(item => [basename(item.path), !item.review]).sort(), [['A', false], ['B', true]]);
+});
+
+test('nothing starts selected', async t => {
+  const home = await tempHome(t);
+  await put(join(home, '.gradle/caches/8.1/file'), 2 * MB);
+  await put(join(home, 'Library/Caches/com.acme.app/file'), 2 * MB);
+  const { items } = await make(home, { limits: { cache: MB } });
+  assert.deepEqual(items.map(item => item.selected), [false, false]);
 });

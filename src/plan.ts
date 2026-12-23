@@ -22,8 +22,6 @@ export type PlanOptions = {
   home: string;
   rules?: Rule[];
   all?: boolean;
-  /** Move items to the Trash instead of deleting them. */
-  trash?: boolean;
   now?: number;
   limits?: Partial<Limits>;
   signal?: AbortSignal;
@@ -56,7 +54,7 @@ async function onPath(name: string): Promise<boolean> {
 }
 
 export async function plan(options: PlanOptions): Promise<Plan> {
-  const { rules = RULES, all = false, trash = false, now = Date.now(), signal, progress, running = systemProcesses, hasTool = onPath, viaNpx = process.env.npm_command === 'exec', mounts } = options;
+  const { rules = RULES, all = false, now = Date.now(), signal, progress, running = systemProcesses, hasTool = onPath, viaNpx = process.env.npm_command === 'exec', mounts } = options;
   const limits = { ...LIMITS, ...options.limits };
   const home = await realpath(options.home);
   const items: Item[] = [];
@@ -99,10 +97,10 @@ export async function plan(options: PlanOptions): Promise<Plan> {
       review = true;
       cost = `Contains ${decide}. ${cost}`;
     }
-    const action: Action = command ? { type: 'command', argv: command } : { type: trash ? 'trash' : 'delete' };
+    const action: Action = command ? { type: 'command', argv: command } : { type: 'delete' };
     const verdict = await check(path, { home, within, mounts });
     if (!verdict.ok) return skip(name, verdict.reason, bytes);
-    items.push({ ruleId, name, path, within, bytes, why, cost, action, identity: verdict.identity, newest, processes, selected: !review, review, project, projectNewest });
+    items.push({ ruleId, name, path, within, bytes, why, cost, action, identity: verdict.identity, newest, processes, selected: false, review, project, projectNewest });
   }
 
   for (const rule of rules) {
@@ -121,10 +119,6 @@ export async function plan(options: PlanOptions): Promise<Plan> {
     }
     if (rule.action.type === 'command' && !(await hasTool(rule.action.argv[0]!))) {
       skip(rule.name, `${rule.action.argv[0]} is not installed`);
-      continue;
-    }
-    if (rule.action.type === 'command' && trash) {
-      skip(rule.name, 'its tool can only delete permanently');
       continue;
     }
     const command = rule.action.type === 'command' ? rule.action.argv.map(part => part.replace('<home>', home)) : undefined;

@@ -14,8 +14,8 @@ export type Io = {
   out: (line: string) => void;
   /** Missing when nobody is at the keyboard. */
   ask?: (question: string) => Promise<string>;
-  /** Full-screen checklist. Changes `selected`; false means the person left. */
-  pick?: (items: Item[], trash: boolean) => Promise<boolean>;
+  /** Full-screen checklist. Sets `selected` and says where items go; undefined means the person left. */
+  pick?: (items: Item[], trash: boolean) => Promise<{ trash: boolean } | undefined>;
   progress?: (text: string) => void;
   signal?: AbortSignal;
   color?: boolean;
@@ -31,7 +31,7 @@ const HELP = `  diskalibi            Show what grew and what is biggest
   diskalibi receipt    Show what the last cleanup really freed
 
   --all                Include Desktop, Documents, Downloads and other private folders
-  --trash              Move items to the Trash instead of deleting them permanently
+  --trash              Move to the Trash instead of deleting permanently (or press t in the list)
   --rule <name>        Only this kind of item (repeat for more)
   --yes                Do not ask; needs --rule. Items that need your decision are never included
 
@@ -115,12 +115,12 @@ async function clean({ all, yes, trash, only }: { all: boolean; yes: boolean; tr
   if (!all && !yes && io.ask) {
     all = isYes(await io.ask(`Also search ${PERSONAL}? macOS may ask you to allow it. (y/N) `));
   }
-  const found = await plan({ home: io.home, all, trash, signal: io.signal, progress: io.progress, ...io.overrides?.plan });
+  const found = await plan({ home: io.home, all, signal: io.signal, progress: io.progress, ...io.overrides?.plan });
   if (io.signal?.aborted) return stopped(io);
   const paint = painter(io.color ?? false);
   const items = only.length ? found.items.filter(item => only.includes(item.ruleId)) : found.items;
-  const picking = Boolean(!yes && io.pick && io.ask && items.length);
-  if (picking) printSkipped(found.skipped, 5, io);
+  const { ask, pick } = io;
+  if (!yes && ask && pick && items.length) printSkipped(found.skipped, 5, io);
   else printPlan(items, found.skipped, io);
   if (!all) io.out(`\n${PERSONAL} were not searched. Add --all to include them.`);
   else io.out('\nIf iCloud syncs your Desktop and Documents, removing items there removes them from your other devices too.');
@@ -133,42 +133,35 @@ async function clean({ all, yes, trash, only }: { all: boolean; yes: boolean; tr
   }
   if (!items.length) return 0;
 
-  if (!yes) {
-    if (!io.ask) {
+  if (yes) {
+    for (const item of items) item.selected = !item.review;
+  } else {
+    if (!ask || !pick) {
       io.out('\nNothing was removed. Run this in a terminal to choose, or use --yes with --rule.');
       return 2;
     }
-    const confirm = () => {
-      const ticked = items.filter(item => item.selected);
-      const what = `${count(ticked)} (${size(total(ticked))})`;
-      return trash ? `Move ${what} to the Trash? (y/N) ` : `${paint.red(paint.bold(`Permanently delete ${what}?`))} This cannot be undone. (y/N) `;
-    };
-    if (picking) {
-      const go = await io.pick!(items, trash);
-      if (io.signal?.aborted) return stopped(io);
-      if (!go) {
-        io.out('\nNothing was removed.');
-        return 0;
-      }
-      printChosen(items.filter(item => item.selected), io);
+    const choice = await pick(items, trash);
+    if (io.signal?.aborted) return stopped(io);
+    const ticked = items.filter(item => item.selected);
+    if (!choice || !ticked.length) {
+      io.out('\nNothing was removed.');
+      return 0;
     }
-    while (items.some(item => item.selected) || !picking) {
-      const hint = picking ? '\n' : '\nNothing has been removed yet. Type a number to tick or untick an item.\n';
-      const answer = (await io.ask(hint + confirm())).trim();
-      if (io.signal?.aborted) return stopped(io);
-      if (isYes(answer)) break;
-      if (picking || !/^\d+$/.test(answer)) {
-        io.out('Nothing was removed.');
-        return 0;
-      }
-      const item = items[Number(answer) - 1];
-      if (item) item.selected = !item.selected;
-      io.out(item ? line(item, Number(answer) - 1) : `There is no item ${answer}.`);
+    trash = choice.trash;
+    printChosen(ticked, io);
+    const what = `${count(ticked)} (${size(total(ticked))})`;
+    const answer = await ask(trash
+      ? `\n${paint.bold(`Move ${what} to the Trash?`)} The space comes back when you empty it. (y/N) `
+      : `\n${paint.red(paint.bold(`Permanently delete ${what}?`))} This cannot be undone. (y/N) `);
+    if (io.signal?.aborted) return stopped(io);
+    if (!isYes(answer)) {
+      io.out('Nothing was removed.');
+      return 0;
     }
   }
-  const chosen = items.filter(item => item.selected);
+  const chosen = items.filter(item => item.selected).map((item): Item => (trash ? { ...item, action: { type: 'trash' } } : item));
   if (!chosen.length) {
-    io.out('Nothing was ticked, so nothing was removed.');
+    io.out('Nothing matched, so nothing was removed.');
     return 0;
   }
   const receipt = await execute(chosen, { home: io.home, signal: io.signal, progress: io.progress, ...io.overrides?.execute });
@@ -203,12 +196,12 @@ function printChosen(items: Item[], io: Io): void {
 }
 
 function line(item: Item, index: number): string {
-  return `${String(index + 1).padStart(3)} [${item.selected ? 'x' : ' '}] ${size(item.bytes).padEnd(9)} ${clear(item.name)}`;
+  return `${String(index + 1).padStart(3)}  ${size(item.bytes).padEnd(9)} ${clear(item.name)}`;
 }
 
 function printPlan(items: Item[], skipped: Plan['skipped'], io: Io): void {
   const print = (item: Item) => {
-    io.out(`${line(item, items.indexOf(item))}\n        ${show(item.path, io.home)}\n        ${clear(`${item.why}. ${item.cost}.`)}`);
+    io.out(`${line(item, items.indexOf(item))}\n     ${show(item.path, io.home)}\n     ${clear(`${item.why}. ${item.cost}.`)}`);
   };
   const safe = items.filter(item => !item.review);
   const review = items.filter(item => item.review);

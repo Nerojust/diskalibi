@@ -59,6 +59,7 @@ export type Item = {
   newest: number;
   /** Programs that must not be running when it is removed. */
   processes: string[];
+  /** Always starts false: only a person's choice, or --yes with a named rule, sets it. */
   selected: boolean;
   /** Might matter to someone: only a person may confirm it, never --yes. */
   review: boolean;
