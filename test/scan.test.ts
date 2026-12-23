@@ -87,3 +87,12 @@ test('the overview counts a shared file, but removing one copy is worth nothing'
   assert.ok((await measure(join(home, 'b'))).bytes < MB);
   assert.equal((await measure(file)).bytes, 0);
 });
+
+test('says when no file has a creation date, and works through a link to the home folder', async t => {
+  const home = await tempHome(t);
+  await put(join(home, 'real/a'), MB);
+  await symlink(join(home, 'real'), join(home, 'link'));
+  const result = await scan({ home: join(home, 'link') });
+  assert.equal(result.root, join(home, 'real'));
+  assert.ok(!result.undated);
+});

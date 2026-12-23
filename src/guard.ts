@@ -3,7 +3,7 @@ import { access, constants, lstat, readdir, realpath } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { inside } from './history.ts';
-import { thisPlatform, type Platform } from './platform.ts';
+import { personalFolders, thisPlatform, type Platform } from './platform.ts';
 import { buildFolderKind } from './projects.ts';
 import { deviceOfPath } from './scan.ts';
 import type { Identity } from './types.ts';
@@ -23,7 +23,7 @@ export type CheckOptions = {
 /** Removing something here would remove it from other devices, and perhaps other people. */
 const CLOUD = /^(dropbox|onedrive|google ?drive|my drive|icloud ?drive|nextcloud|owncloud|pcloud ?drive|synology ?drive|proton ?drive|yandex\.disk|creative cloud files|box sync|megasync)( .*)?$|(^| )dropbox( |$)/i;
 /** Ordinary words, so these only count directly inside the home folder. */
-const CLOUD_IN_HOME = /^(box|mega|sync|syncthing|tresorit|seafile)( .*)?$/i;
+const CLOUD_IN_HOME = /^(box|mega|sync|insync|syncthing|tresorit|seafile)( .*)?$/i;
 /** Files that sync programs leave at the top of a synced folder. */
 const CLOUD_MARKERS = new Set(['.stfolder', '.dropbox', '.dropbox.cache', '.sync', '.owncloudsync.log', '.nextcloudsync.log']);
 
@@ -52,17 +52,20 @@ export function parseMounts(text: string): string[] {
   });
 }
 
+const MAC_PINS = ['-flags', '+uchg,schg,uappnd,sappnd'];
+
 /**
  * Why removing this would stop halfway, if it would: a folder that is read-only
  * or someone else's, or anything pinned with a lock or a special permission.
  */
-export async function lockProblem(path: string, user = process.getuid!()): Promise<string | undefined> {
+export async function lockProblem(path: string, user = process.getuid!(), pins = MAC_PINS): Promise<string | undefined> {
   try {
     await access(dirname(path), constants.W_OK | constants.X_OK);
     const find = async (...args: string[]) => (await promisify(execFile)('/usr/bin/find', args)).stdout;
-    const pinned = ['-flags', '+uchg,schg,uappnd,sappnd'];
-    const found = await find(dirname(path), '-maxdepth', '0', ...pinned, '-print') || await find(path,
-      '(', ...pinned, '-o', '-acl', '-o', '-type', 'd', '(', '!', '-perm', '-300', '-o', '!', '-user', String(user), ')', ')',
+    // ponytail: Linux's own lock (chattr +i) is not detected; lsattr could, if anyone meets it.
+    const signs = pins.length ? [...pins, '-o', '-acl'] : ['!', '-user', String(user)];
+    const found = (pins.length && await find(dirname(path), '-maxdepth', '0', ...pins, '-print')) || await find(path,
+      '(', ...signs, '-o', '-type', 'd', '(', '!', '-perm', '-300', '-o', '!', '-user', String(user), ')', ')',
       '-print', '-quit');
     return found ? 'part of it is locked or belongs to someone else' : undefined;
   } catch {
@@ -88,19 +91,25 @@ async function decide(path: string, options: CheckOptions): Promise<Verdict> {
   if (!info.isDirectory() && !info.isFile()) return no('it is not a file or folder');
   const [real, home, within] = await Promise.all([realpath(path), realpath(options.home), realpath(options.within)]);
 
-  // The Mac's disk usually ignores case, so compare without it.
+  // The Mac's disk usually ignores case, so compare without it. On Linux, /home/Ann and /home/ann are
+  // different people, but anything that looks protected still is.
   const has = (child: string, parent: string) => inside(child.toLowerCase(), parent.toLowerCase());
-  if (!has(real, within)) return no('it is outside its expected location');
-  if (!has(real, home) || has(home, real)) return no('it is not inside your home folder');
+  const isIn = platform.id === 'mac' ? has : inside;
+  if (!isIn(real, within)) return no('it is outside its expected location');
+  if (!isIn(real, home) || has(home, real)) return no('it is not inside your home folder');
   if (platform.systemArea && dirname(real).toLowerCase() === join(home, platform.systemArea).toLowerCase()) return no('it is a system area');
   for (const name of platform.never) {
     const blocked = join(home, name);
     if (has(real, blocked) || has(blocked, real)) return no('it holds personal data');
   }
+  const problem = await platform.homeProblem?.(home);
+  if (problem) return no(problem);
+  const personalNames = await personalFolders(platform, home);
+  if (!personalNames.known && !real.slice(home.length + 1).startsWith('.')) return no('your personal folders could not be identified');
   if (await isSynced(real, home)) return no('it is in a cloud-synced folder');
   if (LIBRARY.test(real)) return no('it is a library or virtual machine');
   if (dirname(real).split('/').some(isPackage)) return no('it is part of an app or library');
-  for (const name of platform.personal) {
+  for (const name of personalNames.names) {
     const personal = join(home, name);
     if (has(personal, real)) return no('it holds personal data');
     if (!has(real, personal)) continue;

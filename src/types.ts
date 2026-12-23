@@ -20,6 +20,8 @@ export type Scan = {
   skipped: Skip[];
   /** False when the scan was interrupted. */
   complete: boolean;
+  /** This disk does not record when files were created. */
+  undated?: boolean;
 };
 
 export type Growth = { path: string; bytes: number; estimated: boolean };

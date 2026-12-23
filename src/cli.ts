@@ -127,6 +127,12 @@ async function clean({ all, yes, trash, only }: { all: boolean; yes: boolean; tr
     return 2;
   }
 
+  const problem = await platform.homeProblem?.(io.home);
+  if (problem) {
+    io.out(`Nothing can be cleaned here: ${problem}.`);
+    return 2;
+  }
+
   if (!all && !yes && io.ask) {
     all = isYes(await io.ask(`Also search ${PERSONAL}? macOS may ask you to allow it. (y/N) `));
   }
@@ -242,11 +248,11 @@ function printReceipt(receipt: Receipt, io: Io): void {
   }
 }
 
-async function why(all: boolean, io: Io): Promise<number> {
+export async function why(all: boolean, io: Io, look = scan): Promise<number> {
   const { platform = thisPlatform() } = io;
   const dir = join(platform.dataDir(io.home), 'scans');
   const history = await loadScans(dir);
-  const now = await scan({
+  const now = await look({
     home: io.home, platform, all, signal: io.signal,
     onProgress: files => io.progress?.(`Scanning... ${files.toLocaleString('en')} files`),
   });
@@ -268,8 +274,9 @@ async function why(all: boolean, io: Io): Promise<number> {
     list(compare(baseline, now));
   }
   if (!baseline || now.takenAt - baseline.takenAt < DAY) {
-    io.out(`\n${paint.bold('Added in the last 7 days')} ${paint.dim('(estimate, from file creation dates)')}`);
-    list(estimateGrowth(now));
+    io.out(`\n${paint.bold('Added in the last 7 days')} ${now.undated ? '' : paint.dim('(estimate, from file creation dates)')}`);
+    if (now.undated) io.out('  This disk does not record when files were created, so run diskalibi again in a few days to compare.');
+    else list(estimateGrowth(now));
   }
 
   io.out(`\n${paint.bold('Biggest folders')}`);

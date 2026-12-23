@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { access, chmod, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { show, type Io } from '../src/cli.ts';
+import { show, why, type Io } from '../src/cli.ts';
 import { loadScans } from '../src/history.ts';
+import { mac } from '../src/platform.ts';
+import { scan } from '../src/scan.ts';
 import { main, MB, NOW, put, tempHome } from './helpers.ts';
 
 async function run(home: string, argv: string[], io: Partial<Io> = {}) {
@@ -276,4 +278,20 @@ test('--version prints only the version', async t => {
   const { code, text } = await run(await tempHome(t), ['--version']);
   assert.equal(code, 0);
   assert.equal(text.trim(), version);
+});
+
+test('without creation dates, it says so instead of guessing', async t => {
+  const home = await tempHome(t);
+  await put(join(home, 'a/file'), 2 * MB);
+  const lines: string[] = [];
+  await why(false, { home, out: line => lines.push(line) }, async options => ({ ...await scan(options), undated: true }));
+  assert.match(lines.join('\n'), /does not record when files were created/);
+  assert.doesNotMatch(lines.join('\n'), /estimate/);
+});
+
+test('cleaning stops when the home folder is on the network', async t => {
+  const { home } = await withCaches(t);
+  const { code, text } = await run(home, ['clean'], { platform: { ...mac, homeProblem: async () => 'your home folder is on a network disk' } });
+  assert.equal(code, 2);
+  assert.match(text, /network disk/);
 });

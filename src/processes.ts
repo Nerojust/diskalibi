@@ -55,15 +55,22 @@ export async function systemProcesses(run = runTool): Promise<string[]> {
 
 /** Stands for containers running in folders we could not find out about. */
 export const NO_ANSWER = 'box:?';
+/** Stands for containers this user may not ask about. */
+const NOT_ALLOWED = 'box:!';
 /** The background programs that show each tool should have an answer. */
 const ENGINES = {
   docker: /^(\S*\/)?(com\.docker\.(backend|virtualization)|dockerd|colima)( |$)|^(\S*\/)?limactl .*colima|^\S*\/OrbStack\.app\/|^\/Applications\/Rancher Desktop\.app\//,
   podman: /^(\S*\/)?(gvproxy|vfkit|krunkit) .*podman|^\S*\/podman\/\S*(gvproxy|vfkit|krunkit)( |$)/,
 };
 
-/** Folders that running containers use, as "box:/path/". A program inside one cannot be seen from outside. */
-export async function containerFolders(commands: string[], run = runTool): Promise<string[]> {
+/**
+ * Folders that running containers use, as "box:/path/". A program inside one cannot be seen from outside.
+ * On Linux, `running` holds the IDs of all containers, so an idle Docker is no obstacle, and one that
+ * no tool tells us about is.
+ */
+export async function containerFolders(commands: string[], run = runTool, running?: Set<string>): Promise<string[]> {
   const folders = new Set<string>();
+  const known = new Set<string>();
   const killed = (error: unknown) => (error as { killed?: boolean }).killed;
   for (const tool of ['docker', 'podman'] as const) {
     let answered = false;
@@ -83,6 +90,7 @@ export async function containerFolders(commands: string[], run = runTool): Promi
           if (killed(error)) return [NO_ANSWER];
           continue; // Not started.
         }
+        for (const id of ids) known.add(id.trim());
         if (!ids.length) continue;
         const text = await run(tool, [...context, 'inspect', '--format', '{{range .Mounts}}{{println .Source}}{{end}}', ...ids]).catch(() => undefined);
         if (text === undefined) return [NO_ANSWER];
@@ -94,8 +102,9 @@ export async function containerFolders(commands: string[], run = runTool): Promi
     } catch (error) {
       if (killed(error)) return [NO_ANSWER]; // Otherwise it is not installed.
     }
-    if (!answered && commands.some(command => ENGINES[tool].test(command))) return [NO_ANSWER];
+    if (!answered && commands.some(command => ENGINES[tool].test(command) && !(running && /^(\S*\/)?dockerd( |$)/.test(command)))) return [NO_ANSWER];
   }
+  if (running && [...running].some(id => !known.has(id))) return [NOT_ALLOWED];
   return [...folders];
 }
 
@@ -104,6 +113,7 @@ const plain = (text: string): string => text.normalize('NFC').toLowerCase();
 /** Whether a running container uses this folder, something in it, or a folder around it. */
 export function containerProblem(path: string, commands: string[]): string | undefined {
   if (commands.includes(NO_ANSWER)) return 'Docker or Podman is running but did not answer; quit it and try again';
+  if (commands.includes(NOT_ALLOWED)) return 'a container is running that you are not allowed to ask about; stop it and try again';
   const own = plain(`${path}/`);
   const used = commands.some(command => command.startsWith('box:') && (own.startsWith(plain(command.slice(4))) || plain(command.slice(4)).startsWith(own)));
   return used ? 'a running container uses it' : undefined;

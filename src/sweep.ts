@@ -1,7 +1,7 @@
 import { lstat, readdir, realpath } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { hasCloudMarker, isCloud, isPackage } from './guard.ts';
-import { thisPlatform, type Platform } from './platform.ts';
+import { personalFolders, thisPlatform, type Platform } from './platform.ts';
 import { buildFolderKind, KINDS } from './projects.ts';
 import { lastChange } from './scan.ts';
 import type { Limits } from './types.ts';
@@ -20,7 +20,7 @@ export async function sweep(options: SweepOptions): Promise<{ projects: Found[];
   const limits = { ...LIMITS, ...options.limits };
   const home = await realpath(options.home);
   const { dev } = await lstat(home);
-  const avoid = new Set([...platform.unsearched, ...(all ? [] : platform.private)].map(name => join(home, name)));
+  const avoid = new Set([...platform.unsearched, ...(all ? [] : [...platform.private, ...(await personalFolders(platform, home)).names])].map(name => join(home, name)));
   const projects: Found[] = [];
   const files: Found[] = [];
   const blocked: string[] = [];

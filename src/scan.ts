@@ -1,7 +1,7 @@
 import { lstat, readdir, realpath, statfs } from 'node:fs/promises';
 import type { Stats } from 'node:fs';
 import { join } from 'node:path';
-import { thisPlatform, type Platform } from './platform.ts';
+import { personalFolders, thisPlatform, type Platform } from './platform.ts';
 import { buildFolderKind } from './projects.ts';
 import type { Folder, Scan, Skip } from './types.ts';
 
@@ -40,7 +40,7 @@ export async function scan(options: ScanOptions): Promise<Scan> {
   const { platform = thisPlatform(), all = false, signal, onProgress, deviceOf = deviceOfPath, ignore, filesOnly = false, ownOnly = false, onEntry } = options;
   const root = await realpath(options.home);
   const device = await deviceOf(root);
-  const hidden = new Set(all ? [] : platform.private.map(name => join(root, name)));
+  const hidden = new Set(all ? [] : [...platform.private, ...(await personalFolders(platform, root)).names].map(name => join(root, name)));
   const recentFrom = Date.now() - WEEK;
   const skipped: Skip[] = [];
   const linked = new Map<string, { node: Node; bytes: number; recent: number; unseen: number }>();
@@ -48,6 +48,7 @@ export async function scan(options: ScanOptions): Promise<Scan> {
   const nodes = [top];
   const queue = [top];
   let files = 0;
+  let dated = false;
 
   function skip(node: Node, path: string, error: unknown): void {
     const code = (error as NodeJS.ErrnoException).code;
@@ -69,6 +70,10 @@ export async function scan(options: ScanOptions): Promise<Scan> {
       return skip(node, node.path, error);
     }
     for (const entry of entries) {
+      if (entry.name.includes('\uFFFD')) { // Not valid text, so this name leads nowhere.
+        skip(node, join(node.path, entry.name), {});
+        continue;
+      }
       const path = join(node.path, entry.name);
       if (entry.isDirectory()) {
         if (await ignore?.(path)) continue;
@@ -88,6 +93,7 @@ export async function scan(options: ScanOptions): Promise<Scan> {
         const info = await lstat(path);
         node.newest = Math.max(node.newest, lastChange(info));
         const bytes = info.blocks * 512;
+        dated ||= info.birthtimeMs > 0;
         const recent = info.birthtimeMs > recentFrom ? bytes : 0;
         if (info.nlink > 1) {
           const id = `${info.dev}:${info.ino}`;
@@ -141,7 +147,7 @@ export async function scan(options: ScanOptions): Promise<Scan> {
   return {
     version: 1, takenAt: Date.now(), root,
     free: space.bavail * space.bsize, total: space.blocks * space.bsize,
-    folders, skipped, complete: !signal?.aborted,
+    folders, skipped, complete: !signal?.aborted, undated: files > 0 && !dated,
   };
 }
 

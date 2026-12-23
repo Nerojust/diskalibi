@@ -41,6 +41,7 @@ export async function age(path: string, days: number): Promise<void> {
 export const onMac = process.platform === 'darwin';
 /** For tests that need tools only a Mac has. */
 export const macOnly = { skip: !onMac };
+export const onLinux = { skip: process.platform !== 'linux' };
 /** The Mac's rules, usable on any system. Checks that need Mac tools have their own tests. */
 const MAC: Platform = onMac ? mac : { ...mac, mounts: async () => [], running: async () => [], lockProblem: async () => undefined };
 
