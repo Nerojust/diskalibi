@@ -2,6 +2,13 @@ import { lstat, mkdir, mkdtemp, readdir, realpath, rm, utimes, writeFile } from 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { TestContext } from 'node:test';
+import * as cli from '../src/cli.ts';
+import * as executing from '../src/execute.ts';
+import * as guard from '../src/guard.ts';
+import { mac, type Platform } from '../src/platform.ts';
+import * as planning from '../src/plan.ts';
+import * as scanning from '../src/scan.ts';
+import * as sweeping from '../src/sweep.ts';
 
 export const MB = 1_000_000;
 export const DAY = 86_400_000;
@@ -30,3 +37,17 @@ export async function age(path: string, days: number): Promise<void> {
   if ((await lstat(path)).isDirectory()) for (const name of await readdir(path)) await age(join(path, name), days);
   await utimes(path, when, when);
 }
+
+export const onMac = process.platform === 'darwin';
+/** For tests that need tools only a Mac has. */
+export const macOnly = { skip: !onMac };
+/** The Mac's rules, usable on any system. Checks that need Mac tools have their own tests. */
+const MAC: Platform = onMac ? mac : { ...mac, mounts: async () => [], running: async () => [], lockProblem: async () => undefined };
+
+export const check: typeof guard.check = (path, options) => guard.check(path, { platform: MAC, ...options });
+export const scan: typeof scanning.scan = options => scanning.scan({ platform: MAC, ...options });
+export const sweep: typeof sweeping.sweep = options => sweeping.sweep({ platform: MAC, ...options });
+export const plan: typeof planning.plan = options => planning.plan({ platform: MAC, ...options });
+export const execute: typeof executing.execute = (items, options) => executing.execute(items, { platform: MAC, ...options });
+export const lastReceipt: typeof executing.lastReceipt = (home, platform = MAC) => executing.lastReceipt(home, platform);
+export const main: typeof cli.main = (argv, io) => cli.main(argv, { platform: MAC, ...io });

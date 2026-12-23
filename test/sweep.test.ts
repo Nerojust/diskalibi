@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { join, relative } from 'node:path';
 import { test } from 'node:test';
-import { sweep } from '../src/sweep.ts';
-import { MB, NOW, put, tempHome } from './helpers.ts';
+import { MB, NOW, put, sweep, tempHome } from './helpers.ts';
 
 test('finds every kind of build folder, and only beside its project file', async t => {
   const home = await tempHome(t);

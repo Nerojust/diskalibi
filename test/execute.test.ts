@@ -3,10 +3,10 @@ import { execFileSync } from 'node:child_process';
 import { access, chmod, link, lstat, mkdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { execute, lastReceipt, type Tools } from '../src/execute.ts';
+import { type Tools } from '../src/execute.ts';
 import { measure, projectAge } from '../src/scan.ts';
 import type { Action, Item } from '../src/types.ts';
-import { MB, put, tempHome } from './helpers.ts';
+import { execute, lastReceipt, MB, put, tempHome } from './helpers.ts';
 
 const exists = (path: string) => access(path).then(() => true, () => false);
 

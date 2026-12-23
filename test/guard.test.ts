@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { lstat, mkdir, symlink, chmod } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { check, parseMounts, lockProblem } from '../src/guard.ts';
-import { put, tempHome } from './helpers.ts';
+import { parseMounts, lockProblem } from '../src/guard.ts';
+import { check, macOnly, put, tempHome } from './helpers.ts';
 
 const quiet = { mounts: async () => [] };
 
@@ -130,7 +130,7 @@ test('refuses whole libraries and virtual machines, and anything inside them', a
   }
 });
 
-test('spots what would stop a removal halfway', async t => {
+test('spots what would stop a removal halfway', macOnly, async t => {
   const home = await tempHome(t);
   const path = join(home, 'a/x');
   await mkdir(path, { recursive: true });

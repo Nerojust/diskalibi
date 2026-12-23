@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { tempHome } from './helpers.ts';
+import { macOnly, tempHome } from './helpers.ts';
 import { spawn } from 'node:child_process';
 import { mkdir, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -19,7 +19,7 @@ test('adds the folders programs run in, but not where a shell is waiting', () =>
   assert.equal(findRunning(['npm'], list), undefined);
 });
 
-test('finds a project with an accented name, whatever the language settings', async t => {
+test('finds a project with an accented name, whatever the language settings', macOnly, async t => {
   const home = await tempHome(t);
   const project = join(home, 'café');
   await mkdir(project);

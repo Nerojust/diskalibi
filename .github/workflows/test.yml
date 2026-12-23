@@ -4,9 +4,11 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: macos-15
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false # One missing computer should not cancel the rest.
       matrix:
+        os: [ubuntu-24.04, macos-15]
         node: [22, 24]
     steps:
       - uses: actions/checkout@v4

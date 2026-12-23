@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { chmod, link, lstat, mkdir, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { measure, scan } from '../src/scan.ts';
-import { MB, put, tempHome } from './helpers.ts';
+import { measure } from '../src/scan.ts';
+import { MB, put, scan, tempHome } from './helpers.ts';
 
 test('counts a hard-linked file once', async t => {
   const home = await tempHome(t);

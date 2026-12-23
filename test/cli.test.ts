@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { access, chmod, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { main, show, type Io } from '../src/cli.ts';
+import { show, type Io } from '../src/cli.ts';
 import { loadScans } from '../src/history.ts';
-import { MB, NOW, put, tempHome } from './helpers.ts';
+import { main, MB, NOW, put, tempHome } from './helpers.ts';
 
 async function run(home: string, argv: string[], io: Partial<Io> = {}) {
   const lines: string[] = [];

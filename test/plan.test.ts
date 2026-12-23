@@ -3,11 +3,11 @@ import { execFileSync } from 'node:child_process';
 import { chmod, link, mkdir, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { test } from 'node:test';
-import { plan, type PlanOptions } from '../src/plan.ts';
+import { type PlanOptions } from '../src/plan.ts';
 import { parseProcesses } from '../src/processes.ts';
 import { KINDS } from '../src/projects.ts';
 import { RULES } from '../src/rules.ts';
-import { age, MB, NOW, put, tempHome } from './helpers.ts';
+import { age, macOnly, MB, NOW, plan, put, tempHome } from './helpers.ts';
 
 const make = (home: string, extra: Partial<PlanOptions> = {}) =>
   plan({ home, now: NOW, viaNpx: false, running: async () => [], hasTool: async () => true, installedIds: async () => [], ...extra });
@@ -476,7 +476,7 @@ test('leaves projects alone when it cannot tell where programs are running', asy
   assert.match(skipped[0]!.reason, /could not check/);
 });
 
-test('leaves alone anything that could only be deleted halfway', async t => {
+test('leaves alone anything that could only be deleted halfway', macOnly, async t => {
   const home = await tempHome(t);
   for (const name of ['readonly', 'pinned', 'rules', 'fine']) await nodeProject(home, name, 'lib/sub/file');
   const inside = (name: string) => join(home, name, 'node_modules/lib/sub');
