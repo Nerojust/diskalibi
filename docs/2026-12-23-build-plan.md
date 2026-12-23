@@ -1,7 +1,5 @@
 # diskalibi Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** A macOS command and library that explains what filled the disk, removes what is safe, and proves what was freed.
 
 **Architecture:** `scan` measures folders, `compare` finds growth, `plan` turns rules into proposed removals, `execute` carries them out behind one guard. The CLI only calls these. Every removal passes through `guard.ts`.

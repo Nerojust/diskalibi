@@ -20,6 +20,21 @@ diskalibi clean      # sweep, choose, then remove
 diskalibi receipt    # what the last cleanup really freed
 ```
 
+## What it looks like
+Shown with example data.
+
+**See what grew**
+
+![diskalibi listing the folders that grew since the last scan and the biggest folders](docs/images/overview.png)
+
+**Choose what goes, and whether to delete it or move it to the Trash**
+
+![The clean checklist: items that can be rebuilt, items that need a decision, and a switch between deleting permanently and the Trash](docs/images/checklist.png)
+
+**Confirm, then see what was freed**
+
+![A final question listing the chosen items, followed by a receipt of the space freed](docs/images/receipt.png)
+
 ## What it looks for
 - **Developer caches:** Gradle, npm, Yarn, CocoaPods, Homebrew, Xcode, Chrome
 - **Build folders in any project:** `node_modules`, Rust `target`, `Pods`, Gradle `build`, `.next`, `.dart_tool`
