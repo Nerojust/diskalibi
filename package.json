@@ -1,7 +1,7 @@
 {
   "name": "diskalibi",
   "version": "0.3.0-next.1",
-  "description": "Explains what filled your disk, removes what is safe, and proves what was freed.",
+  "description": "Explains what filled your disk, removes what you choose, and proves what was freed. Mac and Linux; on Windows, the report only.",
   "license": "Apache-2.0",
   "author": "Nerojust",
   "type": "module",

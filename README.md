@@ -9,11 +9,13 @@ diskalibi questions the files on your Mac or Linux computer, shows you the likel
 <sub>Example data. Your own mess may vary.</sub>
 
 ## Get it
-You need macOS 15 or newer, or Linux, and Node 22.18 or newer. Many Linux systems come with an older Node: check with `node --version`, and get a newer one from [nodejs.org](https://nodejs.org) or a tool such as nvm.
+You need macOS 15 or newer, Linux or Windows, and Node 22.18 or newer. Many Linux systems come with an older Node: check with `node --version`, and get a newer one from [nodejs.org](https://nodejs.org) or a tool such as nvm.
 ```
 npm install -g diskalibi
 ```
-Just want a quick look? `npx diskalibi` runs it without installing.
+**On Linux and Windows** it's still a test version, so add `@next`: `npm install -g diskalibi@next`. Please [say what you find](https://github.com/Nerojust/diskalibi/issues).
+
+Just want a quick look? `npx diskalibi` runs it without installing (`npx diskalibi@next` on Linux and Windows).
 
 **On Windows**, only the report works so far: `diskalibi` shows what grew and what's biggest. `diskalibi clean` isn't ready there and removes nothing. If PowerShell refuses to start it, use Command Prompt or type `diskalibi.cmd`.
 
