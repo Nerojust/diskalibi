@@ -38,7 +38,7 @@ export async function buildFolderKind(path: string): Promise<Kind | undefined> {
 
 const GRADLE_MAKES = new Set(['intermediates', 'outputs', 'classes', 'tmp', 'generated', 'kotlin', 'reports', 'test-results', 'libs', 'distributions',
   'resources', 'publications', 'cache', 'caches', 'compose', 'kspCaches', 'jacoco', 'docs', 'install', 'scripts', 'spotless', 'native', 'konan', 'cinterop',
-  'processedResources', 'kotlinToolingMetadata', 'android-profile', 'dependencyUpdates', 'packages', 'js', 'wasm', 'bin', '.transforms', '.cxx', '.DS_Store', '.last_build_id']);
+  'processedResources', 'kotlinToolingMetadata', 'android-profile', 'dependencyUpdates', 'packages', 'js', 'wasm', 'bin', '.transforms', '.cxx', 'gmpAppId', 'gmpAppId.txt', '.DS_Store', '.last_build_id']);
 const FINISHED = /\.(apk|aab|aar|ipa|dmg|pkg|app|xcarchive|msi|deb|rpm|appimage)$/i;
 
 /** Judged by folder names, as an app's own name may contain "debug". */
