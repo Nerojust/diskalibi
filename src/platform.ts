@@ -7,12 +7,15 @@ import { cacheFolder, movedFolders, networkHome, outsideUnseen, procProcesses, r
 import { systemProcesses } from './processes.ts';
 import { RULES } from './rules.ts';
 import type { Rule } from './types.ts';
+import { windows } from './windows.ts';
 
 const run = promisify(execFile);
 
 /** Everything that differs between systems. Folder names are relative to the home folder. */
 export type Platform = {
-  id: 'mac' | 'linux';
+  id: 'mac' | 'linux' | 'windows';
+  /** Whether anything may be removed here, or only reported. */
+  cleans: boolean;
   /** Searched only when asked, because they are personal or need permission. */
   private: string[];
   /** Personal folders where only a single file or a build folder may be removed. */
@@ -60,6 +63,7 @@ const MAC_MEDIA = ['Music/Music', 'Music/iTunes', 'Movies/TV'];
 
 export const mac: Platform = {
   id: 'mac',
+  cleans: true,
   private: [...MAC_PERSONAL, ...MAC_GUARDED],
   personal: MAC_PERSONAL,
   never: [...MAC_GUARDED, ...KEYS, 'Library/Keychains', 'Library/Photos', 'Library/Application Support/MobileSync', ...MAC_MEDIA],
@@ -93,6 +97,7 @@ const LINUX_GUARDED = ['.var/app', 'snap', '.config', '.local/share', '.local/st
 
 export const linux: Platform = {
   id: 'linux',
+  cleans: true,
   private: [...LINUX_PERSONAL, ...LINUX_GUARDED],
   personal: LINUX_PERSONAL,
   userFolders: home => userFolders(home, LINUX_PERSONAL),
@@ -126,5 +131,6 @@ export async function personalFolders(platform: Platform, home: string): Promise
 export function thisPlatform(system: string = process.platform): Platform {
   if (system === 'darwin') return mac;
   if (system === 'linux') return linux;
+  if (system === 'win32') return windows;
   throw new Error(`diskalibi does not support ${system} yet`);
 }

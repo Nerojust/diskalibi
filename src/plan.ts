@@ -54,6 +54,7 @@ async function onPath(name: string): Promise<boolean> {
 
 export async function plan(options: PlanOptions): Promise<Plan> {
   const { platform = thisPlatform(), rules = platform.rules, all = false, now = Date.now(), signal, progress, running = platform.running, hasTool = onPath, viaNpx = process.env.npm_command === 'exec', mounts } = options;
+  if (!platform.cleans) return { items: [], skipped: [], blocked: [] };
   const limits = { ...LIMITS, ...options.limits };
   const home = await realpath(options.home);
   const items: Item[] = [];

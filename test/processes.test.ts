@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
-import { macOnly, tempHome } from './helpers.ts';
+import { cleaningTest as test, macOnly, tempHome } from './helpers.ts';
 import { spawn } from 'node:child_process';
 import { mkdir, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
-import { test } from 'node:test';
 import { containerFolders, containerProblem, findRunning, parseProcesses, projectProblem, runTool, systemProcesses } from '../src/processes.ts';
 
 test('leaves out itself and whatever started it', () => {

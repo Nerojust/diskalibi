@@ -6,7 +6,7 @@ import { nodeProblem, show, why, type Io } from '../src/cli.ts';
 import { loadScans } from '../src/history.ts';
 import { mac } from '../src/platform.ts';
 import { scan } from '../src/scan.ts';
-import { main, MB, NOW, put, tempHome } from './helpers.ts';
+import { cleaningTest, main, MB, NOW, put, tempHome } from './helpers.ts';
 
 async function run(home: string, argv: string[], io: Partial<Io> = {}) {
   const lines: string[] = [];
@@ -36,7 +36,7 @@ test('an interrupted scan is marked, not saved, and exits 130', async t => {
   assert.deepEqual(await loadScans(join(home, 'Library/Application Support/diskalibi/scans')), []);
 });
 
-test('unknown command or flag exits 2 and names it', async t => {
+cleaningTest('unknown command or flag exits 2 and names it', async t => {
   const home = await tempHome(t);
   for (const argv of [['wat'], ['--wat']]) {
     const { code, text } = await run(home, argv);
@@ -65,7 +65,7 @@ const pickAll = (trash = false): Io['pick'] => async items => {
   return { trash };
 };
 
-test('answering anything but y removes nothing', async t => {
+cleaningTest('answering anything but y removes nothing', async t => {
   const { home, gradle } = await withCaches(t);
   for (const answer of ['', 'n', 'nope', '99', 'a']) {
     const { code, text } = await run(home, ['clean', '--all'], { overrides: quiet, pick: pickAll(), ask: async () => answer });
@@ -75,7 +75,7 @@ test('answering anything but y removes nothing', async t => {
   assert.equal(await exists(gradle), true);
 });
 
-test('y removes what was chosen, and the receipt can be shown again', async t => {
+cleaningTest('y removes what was chosen, and the receipt can be shown again', async t => {
   const { home, gradle } = await withCaches(t);
   const { code, text } = await run(home, ['clean', '--all'], { overrides: quiet, pick: pickAll(), ask: async () => 'y' });
   assert.equal(code, 0);
@@ -84,7 +84,7 @@ test('y removes what was chosen, and the receipt can be shown again', async t =>
   assert.match((await run(home, ['receipt'])).text, /Expected .* measured/);
 });
 
-test('without a terminal, prints the plan and exits 2', async t => {
+cleaningTest('without a terminal, prints the plan and exits 2', async t => {
   const { home, gradle } = await withCaches(t);
   const { code, text } = await run(home, ['clean'], { overrides: quiet });
   assert.equal(code, 2);
@@ -92,7 +92,7 @@ test('without a terminal, prints the plan and exits 2', async t => {
   assert.equal(await exists(gradle), true);
 });
 
-test('--yes needs a named rule, and removes only that rule', async t => {
+cleaningTest('--yes needs a named rule, and removes only that rule', async t => {
   const { home, gradle, chrome } = await withCaches(t);
   assert.equal((await run(home, ['clean', '--yes'], { overrides: quiet })).code, 2);
   assert.equal(await exists(gradle), true);
@@ -107,14 +107,14 @@ test('--yes needs a named rule, and removes only that rule', async t => {
   assert.equal(await exists(chrome), true);
 });
 
-test('an interrupted sweep removes nothing', async t => {
+cleaningTest('an interrupted sweep removes nothing', async t => {
   const { home, gradle } = await withCaches(t);
   const { code } = await run(home, ['clean', '--yes', '--rule', 'gradle'], { overrides: quiet, signal: AbortSignal.abort() });
   assert.equal(code, 130);
   assert.equal(await exists(gradle), true);
 });
 
-test('a failed removal exits 1 and says why', async t => {
+cleaningTest('a failed removal exits 1 and says why', async t => {
   const { home, gradle } = await withCaches(t);
   const trash = async () => { throw new Error('no room'); };
   const overrides = { ...quiet, execute: { ...quiet.execute, tools: { ...quiet.execute.tools, trash } } };
@@ -124,7 +124,7 @@ test('a failed removal exits 1 and says why', async t => {
   assert.match(text, /Could not remove/);
 });
 
-test('receipt with no history', async t => {
+cleaningTest('receipt with no history', async t => {
   assert.match((await run(await tempHome(t), ['receipt'])).text, /No cleanup yet/);
 });
 
@@ -132,7 +132,7 @@ test('hides control characters in file names', () => {
   assert.equal(show('/h/a\x1b[31mb\u202e', '/h'), '~/a?[31mb?');
 });
 
-test('every command opens with the name and byline', async t => {
+cleaningTest('every command opens with the name and byline', async t => {
   const home = await tempHome(t);
   for (const argv of [[], ['clean'], ['receipt'], ['--help']]) {
     const { text } = await run(home, argv, { overrides: quiet });
@@ -140,12 +140,12 @@ test('every command opens with the name and byline', async t => {
   }
 });
 
-test('the byline is dimmed only when colour is on', async t => {
+cleaningTest('the byline is dimmed only when colour is on', async t => {
   const { text } = await run(await tempHome(t), ['receipt'], { color: true });
   assert.match(text, /\x1b\[2mby Nerojust\x1b\[22m/);
 });
 
-test('says plainly that removal is permanent, and deletes for good', async t => {
+cleaningTest('says plainly that removal is permanent, and deletes for good', async t => {
   const { home, gradle } = await withCaches(t);
   let question = '';
   const { text } = await run(home, ['clean', '--all'], { overrides: quiet, pick: pickAll(), ask: async asked => { question = asked; return 'y'; } });
@@ -154,7 +154,7 @@ test('says plainly that removal is permanent, and deletes for good', async t => 
   assert.doesNotMatch(text, /Trash/);
 });
 
-test('choosing the Trash moves everything there, tool caches included', async t => {
+cleaningTest('choosing the Trash moves everything there, tool caches included', async t => {
   const { home, gradle } = await withCaches(t);
   await put(join(home, '.npm/_cacache/file'), 2 * MB);
   let question = '';
@@ -164,7 +164,7 @@ test('choosing the Trash moves everything there, tool caches included', async t 
   assert.equal(await exists(gradle), false);
 });
 
-test('--trash starts the checklist on the Trash, and works in scripts', async t => {
+cleaningTest('--trash starts the checklist on the Trash, and works in scripts', async t => {
   const { home } = await withCaches(t);
   let started: boolean | undefined;
   await run(home, ['clean', '--all', '--trash'], { overrides: quiet, ask: async () => 'n', pick: async (_, trash) => { started = trash; return undefined; } });
@@ -172,7 +172,7 @@ test('--trash starts the checklist on the Trash, and works in scripts', async t 
   assert.match((await run(home, ['clean', '--trash', '--yes', '--rule', 'gradle'], { overrides: quiet })).text, /when you empty the Trash/);
 });
 
-test('Ctrl-C at the question removes nothing and exits 130', async t => {
+cleaningTest('Ctrl-C at the question removes nothing and exits 130', async t => {
   const { home, gradle } = await withCaches(t);
   const stop = new AbortController();
   const { code } = await run(home, ['clean'], { overrides: quiet, signal: stop.signal, ask: async () => { stop.abort(); return ''; } });
@@ -180,7 +180,7 @@ test('Ctrl-C at the question removes nothing and exits 130', async t => {
   assert.equal(await exists(gradle), true);
 });
 
-test('progress text cannot carry control characters', async t => {
+cleaningTest('progress text cannot carry control characters', async t => {
   const home = await tempHome(t);
   await put(join(home, '.gradle/caches/a\x1b[31m/file'), 2 * MB);
   const seen: string[] = [];
@@ -189,12 +189,12 @@ test('progress text cannot carry control characters', async t => {
   assert.ok(!seen.join('').includes('\x1b'));
 });
 
-test('--all warns that iCloud may delete items on other devices', async t => {
+cleaningTest('--all warns that iCloud may delete items on other devices', async t => {
   const { home } = await withCaches(t);
   assert.match((await run(home, ['clean', '--all'], { overrides: quiet })).text, /iCloud/);
 });
 
-test('asks before searching personal folders, and searches them only on yes', async t => {
+cleaningTest('asks before searching personal folders, and searches them only on yes', async t => {
   const home = await tempHome(t);
   const modules = join(home, 'Documents/app/node_modules');
   await put(join(modules, 'file'), 2 * MB);
@@ -209,7 +209,7 @@ test('asks before searching personal folders, and searches them only on yes', as
   assert.equal(await exists(modules), true);
 });
 
-test('offers to open System Settings when macOS blocks a folder, and only then', async t => {
+cleaningTest('offers to open System Settings when macOS blocks a folder, and only then', async t => {
   const { home } = await withCaches(t);
   let opened = 0;
   const openSettings = async () => { opened++; };
@@ -225,13 +225,13 @@ test('offers to open System Settings when macOS blocks a folder, and only then',
   assert.match(text, /Full Disk Access/);
 });
 
-test('scripts are never asked about access', async t => {
+cleaningTest('scripts are never asked about access', async t => {
   const { home } = await withCaches(t);
   const ask = async () => assert.fail('asked');
   assert.equal((await run(home, ['clean', '--yes', '--rule', 'gradle'], { overrides: quiet, ask })).code, 0);
 });
 
-test('with the checklist, removal still needs a final y', async t => {
+cleaningTest('with the checklist, removal still needs a final y', async t => {
   const { home, gradle, chrome } = await withCaches(t);
   const pick: Io['pick'] = async items => { items.find(item => item.ruleId === 'gradle')!.selected = true; return { trash: false }; };
   let question = '';
@@ -243,14 +243,14 @@ test('with the checklist, removal still needs a final y', async t => {
   assert.equal(await exists(chrome), true);
 });
 
-test('leaving the checklist removes nothing and asks nothing', async t => {
+cleaningTest('leaving the checklist removes nothing and asks nothing', async t => {
   const { home, gradle } = await withCaches(t);
   const { text } = await run(home, ['clean', '--all'], { overrides: quiet, pick: async () => undefined, ask: async () => assert.fail('asked') });
   assert.match(text, /Nothing was removed/);
   assert.equal(await exists(gradle), true);
 });
 
-test('the last look lists every item that needs a decision, with its warning', async t => {
+cleaningTest('the last look lists every item that needs a decision, with its warning', async t => {
   const home = await tempHome(t);
   for (let i = 0; i < 15; i++) await put(join(home, `Library/Application Support/com.gone${i}.app/x`), 2 * MB);
   const overrides = { ...quiet, plan: { ...quiet!.plan, installedIds: async () => ['com.other.app'] } };
@@ -260,13 +260,13 @@ test('the last look lists every item that needs a decision, with its warning', a
   assert.equal(text.match(/cannot be recovered/g)?.length, 15);
 });
 
-test('refuses to run as the administrator', async t => {
+cleaningTest('refuses to run as the administrator', async t => {
   const { code, text } = await run(await tempHome(t), ['clean'], { uid: 0 });
   assert.equal(code, 2);
   assert.match(text, /sudo/);
 });
 
-test('the last look names every item, however many there are', async t => {
+cleaningTest('the last look names every item, however many there are', async t => {
   const home = await tempHome(t);
   for (let index = 0; index < 15; index++) await put(join(home, `.gradle/caches/v${index}/file`), 2 * MB);
   const { text } = await run(home, ['clean', '--all'], { overrides: quiet, pick: pickAll(), ask: async () => 'n' });
@@ -289,7 +289,7 @@ test('without creation dates, it says so instead of guessing', async t => {
   assert.doesNotMatch(lines.join('\n'), /estimate/);
 });
 
-test('cleaning stops when the home folder is on the network', async t => {
+cleaningTest('cleaning stops when the home folder is on the network', async t => {
   const { home } = await withCaches(t);
   const { code, text } = await run(home, ['clean'], { platform: { ...mac, homeProblem: async () => 'your home folder is on a network disk' } });
   assert.equal(code, 2);

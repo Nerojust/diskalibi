@@ -1,21 +1,20 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { test } from 'node:test';
 import { check } from '../src/guard.ts';
 import { linux, mac, thisPlatform } from '../src/platform.ts';
-import { put, tempHome } from './helpers.ts';
+import { cleaningTest as test, put, tempHome } from './helpers.ts';
 
 test('knows Mac and Linux, and refuses anything else', () => {
   assert.equal(thisPlatform('darwin'), mac);
   assert.equal(thisPlatform('linux'), linux);
-  assert.throws(() => thisPlatform('win32'), /does not support win32 yet/);
+  assert.throws(() => thisPlatform('freebsd'), /does not support freebsd yet/);
 });
 
 test('nothing can be removed on a system that is not supported', async t => {
   const home = await tempHome(t);
   await put(join(home, 'cache/x/file'), 10);
   const real = Object.getOwnPropertyDescriptor(process, 'platform')!;
-  Object.defineProperty(process, 'platform', { ...real, value: 'win32' });
+  Object.defineProperty(process, 'platform', { ...real, value: 'freebsd' });
   const verdict = await check(join(home, 'cache/x'), { home, within: join(home, 'cache'), mounts: async () => [] })
     .finally(() => Object.defineProperty(process, 'platform', real));
   assert.equal(verdict.ok, false);

@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { access, constants, lstat, readdir, realpath } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { inside } from './history.ts';
 import { personalFolders, thisPlatform, type Platform } from './platform.ts';
@@ -33,7 +33,7 @@ export const isCloud = (name: string, inHome: boolean): boolean => CLOUD.test(na
 export const hasCloudMarker = (names: string[]): boolean => names.some(name => CLOUD_MARKERS.has(name));
 
 async function isSynced(real: string, home: string): Promise<boolean> {
-  const parts = real.slice(home.length + 1).split('/');
+  const parts = real.slice(home.length + 1).split(sep);
   if (parts.some((name, index) => isCloud(name, index === 0))) return true;
   for (let at = dirname(real); at.length > home.length; at = dirname(at)) if (hasCloudMarker(await readdir(at))) return true;
   return false;
@@ -88,6 +88,7 @@ const no = (reason: string): Verdict => ({ ok: false, reason });
 
 async function decide(path: string, options: CheckOptions): Promise<Verdict> {
   const { platform = thisPlatform(), expect, deviceOf = deviceOfPath, mounts = platform.mounts, uid = process.getuid?.() } = options;
+  if (!platform.cleans) return no('cleaning is not ready on Windows yet');
   if (uid === 0) return no('diskalibi does not remove anything as administrator');
   const info = await lstat(path);
   if (info.isSymbolicLink()) return no('it is a link');
@@ -111,7 +112,7 @@ async function decide(path: string, options: CheckOptions): Promise<Verdict> {
   if (!personalNames.known && !real.slice(home.length + 1).startsWith('.')) return no('your personal folders could not be identified');
   if (await isSynced(real, home)) return no('it is in a cloud-synced folder');
   if (LIBRARY.test(real)) return no('it is a library or virtual machine');
-  if (dirname(real).split('/').some(isPackage)) return no('it is part of an app or library');
+  if (dirname(real).split(sep).some(isPackage)) return no('it is part of an app or library');
   for (const name of personalNames.names) {
     const personal = join(home, name);
     if (has(personal, real)) return no('it holds personal data');

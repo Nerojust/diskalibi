@@ -2,12 +2,11 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { chmod, link, mkdir, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import { test } from 'node:test';
 import { type PlanOptions } from '../src/plan.ts';
 import { parseProcesses } from '../src/processes.ts';
 import { KINDS } from '../src/projects.ts';
 import { RULES } from '../src/rules.ts';
-import { age, macOnly, MB, NOW, plan, put, tempHome } from './helpers.ts';
+import { age, cleaningTest as test, macOnly, MB, NOW, plan, put, tempHome } from './helpers.ts';
 
 const make = (home: string, extra: Partial<PlanOptions> = {}) =>
   plan({ home, now: NOW, viaNpx: false, running: async () => [], hasTool: async () => true, installedIds: async () => [], ...extra });

@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { access } from 'node:fs/promises';
-import { basename, dirname, join, relative } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
 
 type Kind = { id: string; name: string; folder: string; /** One of each group must sit beside the folder. */ beside: string[][]; /** One of these must be inside, proving the tool made it. */ inside?: string[]; cost: string; source: string };
@@ -69,7 +69,7 @@ export function inspector(root: string, kindId?: string) {
     const name = basename(path);
     if (name === 'LocalHistory') keep ??= 'it holds a code editor\'s history of your edits';
     if (!kindId) return;
-    const parts = inside.split('/');
+    const parts = inside.split(sep);
     if (kindId === 'xcode-derived') {
       if (parts.includes('Products') && FINISHED.test(name) && !isDebug(inside)) decide ??= `a finished app (${name})`;
       return;

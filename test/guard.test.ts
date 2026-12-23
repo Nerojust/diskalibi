@@ -2,9 +2,8 @@ import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { lstat, mkdir, symlink, chmod } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { test } from 'node:test';
 import { parseMounts, lockProblem } from '../src/guard.ts';
-import { check, macOnly, put, tempHome } from './helpers.ts';
+import { check, cleaningTest as test, macOnly, put, tempHome } from './helpers.ts';
 
 const quiet = { mounts: async () => [] };
 

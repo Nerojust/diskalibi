@@ -3,7 +3,7 @@
 
 **Your disk is full. Everyone claims they didn't do it.**
 
-diskalibi questions the files on your Mac or Linux computer, shows you the likely culprits, and deletes only the ones you pick. Then it gives you a receipt, because "trust me, I freed 10 GB" isn't evidence.
+diskalibi questions the files on your Mac or Linux computer, shows you the likely culprits, and deletes only the ones you pick. (On Windows, it only points fingers for now.) Then it gives you a receipt, because "trust me, I freed 10 GB" isn't evidence.
 
 ![The checklist: things that can be rebuilt, things that need your decision, and a choice between deleting and the Trash](https://raw.githubusercontent.com/Nerojust/diskalibi/main/docs/images/checklist.png)
 <sub>Example data. Your own mess may vary.</sub>
@@ -15,7 +15,9 @@ npm install -g diskalibi
 ```
 Just want a quick look? `npx diskalibi` runs it without installing.
 
-Don't use `sudo` to run it. It refuses, because as administrator it could reach files that aren't yours.
+**On Windows**, only the report works so far: `diskalibi` shows what grew and what's biggest. `diskalibi clean` isn't ready there and removes nothing.
+
+On a Mac or Linux, don't use `sudo` to run it. It refuses, because as administrator it could reach files that aren't yours.
 
 ## Use it
 **1. `diskalibi`: who ate my disk?** Shows what grew and what's biggest. It deletes nothing.

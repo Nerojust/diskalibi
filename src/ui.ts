@@ -1,3 +1,4 @@
+import { sep } from 'node:path';
 import type { Item } from './types.ts';
 
 export const size = (bytes: number): string =>
@@ -115,7 +116,7 @@ export function renderPicker(state: Picker, view: View): string[] {
   const option = (on: boolean, text: string, color: (text: string) => string) => (on ? color(paint.bold(`● ${text}`)) : paint.dim(`○ ${text}`));
   const rule = paint.dim('─'.repeat(columns));
   const current = items[cursor];
-  const path = current ? (current.path.startsWith(`${home}/`) ? `~${current.path.slice(home.length)}` : current.path) : '';
+  const path = current ? (current.path.startsWith(home + sep) ? `~${current.path.slice(home.length)}` : current.path) : '';
   const footer = [
     rule,
     `  ${fit(path, columns - 2, 'end')}`,

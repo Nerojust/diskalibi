@@ -1,7 +1,7 @@
 import { lstat, mkdir, mkdtemp, readdir, realpath, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { TestContext } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import * as cli from '../src/cli.ts';
 import * as executing from '../src/execute.ts';
 import * as guard from '../src/guard.ts';
@@ -37,6 +37,12 @@ export async function age(path: string, days: number): Promise<void> {
   if ((await lstat(path)).isDirectory()) for (const name of await readdir(path)) await age(join(path, name), days);
   await utimes(path, when, when);
 }
+
+export const onWindows = process.platform === 'win32';
+/** For everything about removing, which Windows does not have yet. */
+export const cleaningTest = (onWindows
+  ? (name: string, ...rest: unknown[]) => test(name, { skip: 'cleaning is not available on Windows' }, rest.at(-1) as () => void)
+  : test) as typeof test;
 
 export const onMac = process.platform === 'darwin';
 /** For tests that need tools only a Mac has. */

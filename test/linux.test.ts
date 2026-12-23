@@ -3,7 +3,6 @@ import { execFileSync, spawn } from 'node:child_process';
 import { access, chmod, mkdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
-import { test } from 'node:test';
 import { main, type Io } from '../src/cli.ts';
 import { execute } from '../src/execute.ts';
 import { check } from '../src/guard.ts';
@@ -14,7 +13,7 @@ import { containerProblem, findRunning, projectProblem } from '../src/processes.
 import { scan } from '../src/scan.ts';
 import { sweep } from '../src/sweep.ts';
 import { painter, press, renderPicker, type Picker } from '../src/ui.ts';
-import { MB, NOW, onLinux, put, tempHome } from './helpers.ts';
+import { cleaningTest as test, MB, NOW, onLinux, put, tempHome } from './helpers.ts';
 
 /** Linux rules without the checks that need a real Linux. */
 const LINUX: Platform = { ...linux, homeProblem: undefined, mounts: async () => [] };

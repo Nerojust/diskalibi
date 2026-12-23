@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { basename, join } from 'node:path';
-import { test } from 'node:test';
 import { findLeftovers, readIds, spotlightWorks } from '../src/leftovers.ts';
-import { put, tempHome } from './helpers.ts';
+import { cleaningTest as test, put, tempHome } from './helpers.ts';
 
 async function found(home: string, installedIds: () => Promise<string[]>) {
   return (await findLeftovers({ home, installedIds })).map(path => basename(path)).sort();

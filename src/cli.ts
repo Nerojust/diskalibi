@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import { execute, lastReceipt, type ExecuteOptions } from './execute.ts';
 import { compare, estimateGrowth, inside, loadScans, pickBaseline, saveScan } from './history.ts';
@@ -49,6 +49,14 @@ export function nodeProblem(version: string): string | undefined {
 const reviewOnly = ({ rules, hasLeftovers }: Platform): string[] => ['app-caches', ...(hasLeftovers ? ['app-leftovers'] : []), 'installers', 'large-files', ...rules.filter(rule => rule.review).map(rule => rule.id)];
 const ruleIds = (platform: Platform): string[] => [...new Set([...platform.rules, ...KINDS].map(rule => rule.id).concat(reviewOnly(platform)))];
 
+const NOT_READY = 'Cleaning is not ready on Windows yet.';
+const help = (platform: Platform): string => (platform.cleans ? HELP + ruleIds(platform).join(', ') : `  diskalibi            Show what grew and what is biggest
+
+  --all                Include Desktop, Documents, Downloads and other private folders
+  --version            Show the version, for bug reports
+
+${NOT_READY}`);
+
 const DAY = 86_400_000;
 
 const date = (time: number): string => new Date(time).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
@@ -87,7 +95,7 @@ export async function main(argv: string[], given: Io): Promise<number> {
   io.out(`${paint.bold('diskalibi')}: every file needs an alibi`);
   io.out(`${paint.dim('by Nerojust')}\n`);
   if (values.help) {
-    io.out(HELP + ruleIds(platform).join(', '));
+    io.out(help(platform));
     return 0;
   }
   if ((io.uid ?? process.getuid?.()) === 0) {
@@ -96,7 +104,7 @@ export async function main(argv: string[], given: Io): Promise<number> {
   }
   const [command = 'why', ...extra] = positionals;
   if (!['why', 'clean', 'receipt'].includes(command) || extra.length) {
-    io.out(`Unknown command: ${positionals.join(' ')}\n\n${HELP}${ruleIds(platform).join(', ')}`);
+    io.out(`Unknown command: ${positionals.join(' ')}\n\n${help(platform)}`);
     return 2;
   }
   if (command !== 'clean' && (values.yes || values.rule || values.trash)) {
@@ -106,8 +114,12 @@ export async function main(argv: string[], given: Io): Promise<number> {
   if (command === 'receipt') {
     const receipt = await lastReceipt(io.home, platform);
     if (receipt) printReceipt(receipt, io);
-    else io.out('No cleanup yet. Start with: diskalibi clean');
+    else io.out(platform.cleans ? 'No cleanup yet. Start with: diskalibi clean' : `No cleanup yet. ${NOT_READY}`);
     return 0;
+  }
+  if (command === 'clean' && !platform.cleans) {
+    io.out(`${NOT_READY} Nothing was removed.`);
+    return 2;
   }
   if (command === 'clean') return clean({ all: values.all ?? false, yes: values.yes ?? false, trash: values.trash ?? false, only: values.rule ?? [] }, io);
   return why(values.all ?? false, io);
@@ -302,7 +314,7 @@ export async function why(all: boolean, io: Io, look = scan): Promise<number> {
   const priv = now.skipped.some(skip => skip.reason === 'private');
   io.out(`\nNot examined: ${size(missed)} (system files, folders without permission${priv ? ', private folders: add --all to include them' : ''})`);
   if (platform.id === 'mac' && now.skipped.some(skip => skip.reason === 'permission')) io.out('To see more, give your terminal app Full Disk Access in System Settings > Privacy & Security.');
-  io.out(`\nSee what you can remove: ${paint.bold('diskalibi clean')}`);
+  io.out(platform.cleans ? `\nSee what you can remove: ${paint.bold('diskalibi clean')}` : `\n${NOT_READY}`);
 
   if (!now.complete) return 130;
   await saveScan(dir, now);
@@ -316,7 +328,7 @@ function biggest(folders: Record<string, { bytes: number }>, root: string): [str
   for (const path of paths) {
     if (chosen.length === 10) break;
     const { bytes } = folders[path]!;
-    const depth = path.slice(root.length).split('/').length - 1;
+    const depth = path.slice(root.length).split(sep).length - 1;
     const tooBroad = depth < 2 && paths.some(other => other !== path && inside(other, path));
     const heldByChild = paths.some(other => other !== path && inside(other, path) && folders[other]!.bytes >= 0.8 * bytes);
     if (tooBroad || heldByChild || chosen.some(([done]) => inside(path, done))) continue;
