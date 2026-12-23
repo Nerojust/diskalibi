@@ -20,6 +20,8 @@ export type ScanOptions = {
   ignore?: (path: string) => Promise<boolean>;
   /** Judge age by files alone, so removing a neighbouring folder does not count as a change. */
   filesOnly?: boolean;
+  /** This folder itself was just moved, which changes its ctime, so judge that one by when its contents changed. */
+  moved?: boolean;
   /** Leave out files that have another copy (hard link) elsewhere: removing this one frees nothing. */
   ownOnly?: boolean;
   /** Called for everything found. */
@@ -47,7 +49,7 @@ type Node = Folder & { path: string; parent?: Node };
 export const deviceOfPath = async (path: string): Promise<number> => (await lstat(path)).dev;
 
 export async function scan(options: ScanOptions): Promise<Scan> {
-  const { platform = thisPlatform(), all = false, signal, onProgress, deviceOf = deviceOfPath, ignore, filesOnly = false, ownOnly = false, onEntry } = options;
+  const { platform = thisPlatform(), all = false, signal, onProgress, deviceOf = deviceOfPath, ignore, filesOnly = false, moved = false, ownOnly = false, onEntry } = options;
   const root = await realpath(options.home);
   const device = await deviceOf(root);
   const hidden = new Set(all ? [] : [...platform.private, ...(await personalFolders(platform, root)).names].map(name => join(root, name)));
@@ -74,7 +76,10 @@ export async function scan(options: ScanOptions): Promise<Scan> {
         skipped.push({ path: node.path, reason: 'other-volume' });
         return;
       }
-      if (!filesOnly) node.newest = lastChange(await lstat(node.path));
+      if (!filesOnly) {
+        const info = await lstat(node.path);
+        node.newest = moved && node === top ? info.mtimeMs : lastChange(info);
+      }
       entries = await readdir(node.path, { withFileTypes: true });
     } catch (error) {
       return skip(node, node.path, error);

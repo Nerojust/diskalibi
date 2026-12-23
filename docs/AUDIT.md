@@ -9,11 +9,11 @@ How could someone lose a file they did not knowingly choose to lose? After that:
 | Step | Where | What it does |
 |---|---|---|
 | 1. Find | `src/plan.ts`, `src/sweep.ts`, `src/rules.ts`, `src/projects.ts`, `src/leftovers.ts` | Lists candidates. Nothing starts selected |
-| 2. Judge | `inspector`, `gitProblem`, `unknownPackage` in `src/projects.ts` | Drops it, or marks it `review` ("Needs your decision") |
+| 2. Judge | `inspector`, `gitProblem`, `isTracked`, `unknownPackage` in `src/projects.ts` | Drops it, or marks it `review` ("Needs your decision") |
 | 3. Gate | `check` in `src/guard.ts` | The only gate. Refuses links, protected places, cloud folders, other disks, and anything it cannot check |
 | 4. Choose | `src/picker.ts`, `src/cli.ts` | A person picks and says yes, or a script names a rule. `a` and `--yes` never include `review` items |
 | 5. Check again | `remove` in `src/execute.ts` | Validates the item, then repeats the size, age, running-program, git, lock and gate checks |
-| 6. Remove | `destroy` in `src/execute.ts` | Moves it aside under a random name, confirms identity and contents, then deletes, or puts it back |
+| 6. Remove | `destroy` in `src/execute.ts` | Moves it aside under a random name, confirms its identity and that nothing inside changed, then deletes, or puts it back |
 | 7. Report | `execute`, `printReceipt` | Measures free space before and after |
 
 What differs between systems is in `src/platform.ts`, `src/linux.ts` and `src/windows.ts`. Windows has `cleans: false`: `plan` returns nothing and `check` always refuses.
@@ -31,6 +31,9 @@ What differs between systems is in `src/platform.ts`, `src/linux.ts` and `src/wi
 Please don't report these as new, but do say if one is worse than described.
 - Node cannot delete through an open folder. If another program swaps an inner folder for a link, or mounts a disk there, during the deletion itself, the deletion may follow it.
 - Moving to the Trash, and the npm and Yarn commands, use the original path, so the time between the last check and the action is small but not zero.
+- An item that was put back looks recently used for 14 days, because moving it changes its date.
+- A forced quit during step 6 leaves the item, or part of it, under a hidden name starting with `.diskalibi-`.
+- Bun's binary lockfile (`bun.lockb`) is searched for any mention of a package's name, not the whole name.
 - npm and Yarn follow their own settings. A `yarn-path` setting runs that program, as it does in normal use.
 - Sensitive files are recognised by name, not by content.
 - "Leftovers" depend on Spotlight. An app on a disconnected disk, or one outside the Applications folders whose ID cannot be read, looks missing. These items always need a decision.

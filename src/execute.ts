@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { appendFile, lstat, mkdir, readFile, realpath, rename, rm, stat, statfs, writeFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { promisify } from 'node:util';
@@ -9,7 +9,7 @@ import { containerProblem, findRunning, NO_ANSWER, projectProblem } from './proc
 import { thisPlatform, type Platform } from './platform.ts';
 import { buildFolderKind, gitProblem } from './projects.ts';
 import { commandFor, placeFor } from './rules.ts';
-import { measure, projectAge } from './scan.ts';
+import { lastChange, measure, projectAge } from './scan.ts';
 import type { Item, Outcome, Receipt } from './types.ts';
 
 const run = promisify(execFile);
@@ -46,6 +46,7 @@ const systemTools = (home: string, platform: Platform): Tools => ({
 
 /** What is left of an item. If that cannot be read, assume all of it, so nothing is claimed. */
 const sizeNow = async (path: string, before: number): Promise<number> => measure(path).then(result => result.bytes, error => (error.code === 'ENOENT' ? 0 : before));
+const firstLine = (error: unknown): string => (error as Error).message.split('\n')[0]!;
 const isGone = async (path: string): Promise<boolean> => lstat(path).then(() => false, error => error.code === 'ENOENT');
 
 export async function execute(items: Item[], options: ExecuteOptions): Promise<Receipt> {
@@ -124,32 +125,34 @@ async function itemProblem(item: Item, home: string, platform: Platform): Promis
  * ponytail: Node cannot delete through an open folder, so a folder inside swapped for a link
  * during the deletion itself is still followed.
  */
-async function destroy(item: Item, size: number): Promise<{ bytes: number; problem?: string; failed?: string }> {
+async function destroy(item: Item, size: number, signal?: AbortSignal): Promise<{ bytes: number; problem?: string; failed?: string }> {
   const { path, identity, newest } = item;
-  const aside = join(dirname(path), `.diskalibi-removing-${randomUUID()}`);
+  const aside = join(dirname(path), `.diskalibi-${randomBytes(6).toString('hex')}`);
+  /** Something new may have taken its place, and must not be overwritten. */
+  const putBack = async () => await isGone(path) && await rename(aside, path).then(() => true, () => false);
+  const keep = async (problem: string) => (await putBack() ? { bytes: 0, problem } : { bytes: 0, failed: `${problem}, and it could not be put back: it is now ${aside}` });
   const before = await lstat(path);
-  const putBack = async () => {
-    // Something new may have taken its place, and must not be overwritten.
-    if (!(await isGone(path))) return ` (what is left is in ${aside})`;
-    return rename(aside, path).then(() => '', () => ` (what is left is in ${aside})`);
-  };
   await rename(path, aside);
   try {
     const info = await lstat(aside);
-    // Moving something changes its own date, so look at the files inside, or at a file's contents.
-    const now = info.isDirectory() ? await measure(aside, { filesOnly: true }) : undefined;
-    const same = info.dev === identity.dev && info.ino === identity.ino
-      && (now ? now.complete && now.newest <= newest : info.mtimeMs === before.mtimeMs && info.size === before.size);
-    if (!same) return { bytes: 0, problem: `something changed during the last checks${await putBack()}` };
+    if (info.dev !== identity.dev || info.ino !== identity.ino) return await keep('it was replaced during the last checks');
+    if (info.isDirectory()) {
+      const now = await measure(aside, { moved: true });
+      if (!now.complete) return await keep('part of it could not be read');
+      if (now.newest > newest) return await keep('something inside changed during the last checks');
+    } else if (lastChange(before) > newest || info.mtimeMs !== before.mtimeMs || info.size !== before.size) {
+      return await keep('it changed during the last checks');
+    }
   } catch (error) {
-    return { bytes: 0, problem: `it could not be checked again (${(error as Error).message.split('\n')[0]})${await putBack()}` };
+    return keep(`it could not be checked again (${firstLine(error)})`);
   }
+  if (signal?.aborted) return keep('you stopped the cleanup');
   try {
     await rm(aside, { recursive: true });
     return { bytes: size };
   } catch (error) {
     const bytes = Math.max(0, size - await sizeNow(aside, size));
-    return { bytes, failed: `${(error as Error).message.split('\n')[0]}${await isGone(aside) ? '' : await putBack()}` };
+    return { bytes, failed: await isGone(aside) || await putBack() ? firstLine(error) : `${firstLine(error)}; what is left is now ${aside}` };
   }
 }
 
@@ -201,7 +204,8 @@ async function remove(item: Item, home: string, platform: Platform, tools: Tools
       const bytes = Math.max(0, size - await sizeNow(path, size));
       return bytes || !size ? done('removed', bytes) : done('failed', 0, 'the command removed nothing');
     }
-    const { bytes, problem, failed } = await destroy(item, size);
+    // If this throws, the item was never moved, so nothing was removed by us.
+    const { bytes, problem, failed } = await destroy(item, size, signal).catch(error => ({ bytes: 0, problem: undefined, failed: firstLine(error) }));
     return problem ? done('skipped', 0, problem) : failed ? done('failed', bytes, failed) : done('removed', bytes);
   } catch (error) {
     if (action.type === 'trash' && await isGone(path)) return done('trashed', size);

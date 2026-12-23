@@ -7,7 +7,7 @@ import { inside } from './history.ts';
 import { APP_ID, findLeftovers } from './leftovers.ts';
 import { containerProblem, findRunning, projectProblem } from './processes.ts';
 import { thisPlatform, type Platform } from './platform.ts';
-import { gitProblem, inspector, KINDS, unknownPackage, versionControl } from './projects.ts';
+import { gitProblem, inspector, KINDS, isTracked, unknownPackage } from './projects.ts';
 import { commandFor, placeFor } from './rules.ts';
 import { measure, projectAge } from './scan.ts';
 import { LIMITS, sweep } from './sweep.ts';
@@ -100,7 +100,7 @@ export async function plan(options: PlanOptions): Promise<Plan> {
       if (problem) return skip(name, problem, bytes);
       const unknown = kindId === 'node-modules' ? await unknownPackage(path) : undefined;
       if (unknown) unsure.push(`Contains ${unknown}, which the lockfile does not mention.`);
-      if (!(await versionControl(path))) unsure.push('Its project is not in git, so nothing confirms this can be rebuilt.');
+      if (!(await isTracked(path))) unsure.push('Its project is not in git, so nothing confirms this can be rebuilt.');
     }
     if (unsure.length) {
       review = true;

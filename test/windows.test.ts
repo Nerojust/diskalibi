@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import fs, { access, link, rm, symlink } from 'node:fs/promises';
-import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { main, nodeProblem, type Io } from '../src/cli.ts';
@@ -12,7 +11,7 @@ import { plan } from '../src/plan.ts';
 import { fileId, isFolder, scan } from '../src/scan.ts';
 import { drawsBlocks } from '../src/ui.ts';
 import { cloudAndPersonal, localData, windows as real } from '../src/windows.ts';
-import { MB, NOW, onWindows, put, tempHome } from './helpers.ts';
+import { MB, NOW, onWindows, put, tempHome, pretending } from './helpers.ts';
 
 /** Keeps its files in the throwaway home. */
 const windows = { ...real, dataDir: (home: string) => join(home, 'own') };
@@ -216,14 +215,6 @@ test('flags for cleaning do not point to a command that is not ready', async t =
     assert.doesNotMatch(text, /diskalibi clean/);
   }
 });
-
-/** Runs with some of Node's file functions replaced, as if on a disk that answers differently. */
-async function pretending(changes: Partial<typeof fs>, work: () => Promise<void>) {
-  const before = Object.fromEntries(Object.keys(changes).map(name => [name, fs[name as 'lstat']]));
-  Object.assign(fs, changes);
-  syncBuiltinESMExports();
-  await work().finally(() => { Object.assign(fs, before); syncBuiltinESMExports(); });
-}
 
 test('a scan looks inside folders that appear as links', async t => {
   const home = await tempHome(t);

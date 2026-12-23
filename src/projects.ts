@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process';
-import { access, lstat, readdir, readFile } from 'node:fs/promises';
+import { access, lstat, readdir, readFile, realpath } from 'node:fs/promises';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
+import { inside } from './history.ts';
 
 type Kind = { id: string; name: string; folder: string; /** One of each group must sit beside the folder. */ beside: string[][]; /** One of these must be inside, proving the tool made it. */ inside?: string[]; cost: string; source: string };
 
@@ -98,11 +99,21 @@ export function inspector(root: string, kindId?: string) {
 
 /** Packages in node_modules that no lockfile beside it mentions: perhaps someone's own work. */
 export async function unknownPackage(path: string): Promise<string | undefined> {
-  const locks = await Promise.all(LOCKFILES.map(name => readFile(join(dirname(path), name), 'latin1').catch(() => '')));
+  const known = new Set<string>();
+  let binary = '';
+  for (const lock of LOCKFILES) {
+    const text = await readFile(join(dirname(path), lock), 'latin1').catch(() => '');
+    // ponytail: Bun's old binary format runs names together, so any mention counts there.
+    if (lock === 'bun.lockb') binary = text;
+    else for (const word of text.split(/["'\s,]+/)) for (const part of word.replace(/^\//, '').split('node_modules/')) {
+      const name = /^(@[^/@]+\/)?[^/@:]+/.exec(part)?.[0];
+      if (name) known.add(name);
+    }
+  }
   const folders = async (dir: string) => (await readdir(dir, { withFileTypes: true })).filter(entry => entry.isDirectory() && !entry.name.startsWith('.')).map(entry => entry.name);
   for (const name of await folders(path)) {
     const packages = name.startsWith('@') ? (await folders(join(path, name))).map(inner => `${name}/${inner}`) : [name];
-    const unknown = packages.find(one => !locks.some(text => text.includes(one)));
+    const unknown = packages.find(one => !known.has(one) && !binary.includes(one));
     if (unknown) return unknown;
   }
   return undefined;
@@ -120,26 +131,36 @@ export async function versionControl(path: string): Promise<string | undefined> 
   }
 }
 
-/** Asks git about a build folder. Returns why it must stay, if it must. */
-export async function gitProblem(path: string, limit = 10_000): Promise<string | undefined> {
-  const kind = await versionControl(path);
-  if (!kind) return undefined;
-  if (kind !== '.git') return `its project uses version control that diskalibi cannot ask (${kind})`;
+/** What git lists beside a build folder. Its project may be a stranger's, so none of its settings may run a program. */
+async function askGit(path: string, limit: number, ...args: string[]): Promise<string> {
   // Settings such as GIT_DIR would point git at a different project.
   const env = {
     ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_'))),
     // Never download missing pieces: a project's own settings choose the program that does it. The second is for older git.
     GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '',
   };
-  const ask = async (...flags: string[]) => (await promisify(execFile)('git', [
-    // fsmonitor is off because a repository's own settings could make it run a program.
-    '-c', 'core.fsmonitor=false', '-C', dirname(path), 'ls-files', '-z', ...flags, '--', `:(icase)${basename(path)}`,
-  ], { env, maxBuffer: 64_000_000, timeout: limit, killSignal: 'SIGKILL' })).stdout;
+  return (await promisify(execFile)('git', ['-c', 'core.fsmonitor=false', '-C', dirname(path), ...args],
+    { env, maxBuffer: 64_000_000, timeout: limit, killSignal: 'SIGKILL' })).stdout;
+}
+
+/** Asks git about a build folder. Returns why it must stay, if it must. */
+export async function gitProblem(path: string, limit = 10_000): Promise<string | undefined> {
+  const kind = await versionControl(path);
+  if (!kind) return undefined;
+  if (kind !== '.git') return `its project uses version control that diskalibi cannot ask (${kind})`;
+  const name = `:(icase)${basename(path)}`;
   try {
-    if (await ask('--cached')) return 'it contains files tracked by git';
-    if (await ask('--others', '--exclude-standard', '--directory')) return 'it contains files git is not ignoring';
+    // A project's settings can point git at another folder, about which it would answer instead.
+    const top = await realpath((await askGit(path, limit, 'rev-parse', '--show-toplevel')).replace(/\r?\n$/, ''));
+    if (!inside(await realpath(dirname(path)), top)) return 'git could not confirm it is safe';
+    if (await askGit(path, limit, 'ls-files', '-z', '--cached', '--', name)) return 'it contains files tracked by git';
+    if (await askGit(path, limit, 'ls-files', '-z', '--others', '--exclude-standard', '--directory', '--', name)) return 'it contains files git is not ignoring';
     return undefined;
   } catch {
     return 'git could not confirm it is safe';
   }
 }
+
+/** Whether git tracks the project itself. A home folder kept in git says nothing about projects it ignores. */
+export const isTracked = async (path: string): Promise<boolean> =>
+  await versionControl(path) === '.git' && Boolean(await askGit(path, 10_000, 'ls-files', '-z', '--cached', '--', ':(glob)*').catch(() => ''));

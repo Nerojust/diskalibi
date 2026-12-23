@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { lstat, mkdir, mkdtemp, readdir, realpath, rm, utimes, writeFile } from 'node:fs/promises';
+import fs, { lstat, mkdir, mkdtemp, readdir, realpath, rm, utimes, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -60,9 +61,17 @@ export const execute: typeof executing.execute = (items, options) => executing.e
 export const lastReceipt: typeof executing.lastReceipt = (home, platform = MAC) => executing.lastReceipt(home, platform);
 export const main: typeof cli.main = (argv, io) => cli.main(argv, { platform: MAC, ...io });
 
-/** Makes everything in this folder belong to a git project that ignores it, as build output usually is. */
+/** Puts everything in this folder in a git project that ignores build output, as is usual. Call it last. */
 export async function inGit(folder: string): Promise<void> {
-  await mkdir(folder, { recursive: true });
   execFileSync('git', ['init', '-q', folder]);
-  await writeFile(join(folder, '.gitignore'), '*\n');
+  await writeFile(join(folder, '.gitignore'), 'node_modules\nbuild\ntarget\nPods\n.next\n.dart_tool\n');
+  execFileSync('git', ['-C', folder, 'add', '-A'], { stdio: 'ignore' });
+}
+
+/** Runs with some of Node's file functions replaced, as if on a disk that answers differently. */
+export async function pretending(changes: Partial<typeof fs>, work: () => Promise<void>) {
+  const before = Object.fromEntries(Object.keys(changes).map(name => [name, fs[name as 'lstat']]));
+  Object.assign(fs, changes);
+  syncBuiltinESMExports();
+  await work().finally(() => { Object.assign(fs, before); syncBuiltinESMExports(); });
 }
