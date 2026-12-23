@@ -5,10 +5,19 @@ Every file needs an alibi. diskalibi explains what filled your Mac's disk, helps
 
 Needs macOS 15 or newer and Node 22.18 or newer.
 
+## Install
+Not on npm yet, so install it from here:
 ```
-npx diskalibi            # what grew, and what is biggest
-npx diskalibi clean      # sweep, review, then remove
-npx diskalibi receipt    # what the last cleanup really freed
+git clone https://github.com/Nerojust/diskalibi.git
+cd diskalibi
+npm ci && npm run build && npm link
+```
+
+## Use
+```
+diskalibi            # what grew, and what is biggest
+diskalibi clean      # sweep, choose, then remove
+diskalibi receipt    # what the last cleanup really freed
 ```
 
 ## What it looks for
@@ -31,7 +40,7 @@ npx diskalibi receipt    # what the last cleanup really freed
 
 ## Scripts
 ```
-npx diskalibi clean --yes --rule gradle --rule xcode-derived
+diskalibi clean --yes --rule gradle --rule xcode-derived
 ```
 `--yes` always needs a named rule and never includes items that need a decision.
 
@@ -40,7 +49,6 @@ Exit codes: 0 finished, 1 something could not be removed, 2 nothing done (wrong 
 ## Known limits
 - The first run has no history, so growth is estimated from file creation dates.
 - With the Trash, space comes back only when you empty the Trash.
-- `npx` uses npm's cache while it runs diskalibi, so that cache is skipped. Install with `npm install -g diskalibi` to clean it.
 - Custom cache locations are not detected.
 
 ## As a library
