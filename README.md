@@ -1,79 +1,81 @@
 # diskalibi
 <sub>by Nerojust</sub>
 
-Every file needs an alibi. diskalibi explains what filled your Mac's disk, helps you remove what you don't need, then proves what was freed.
+**Your disk is full. Everyone claims they didn't do it.**
 
-Needs macOS 15 or newer and Node 22.18 or newer.
+diskalibi questions the files on your Mac, shows you the likely culprits, and deletes only the ones you pick. Then it gives you a receipt, because "trust me, I freed 10 GB" isn't evidence.
 
-## Install
-Not on npm yet, so install it from here:
+![The checklist: things that can be rebuilt, things that need your decision, and a choice between deleting and the Trash](docs/images/checklist.png)
+<sub>Example data. Your own mess may vary.</sub>
+
+## Get it
+You need macOS 15 or newer and Node 22.18 or newer. It's not on npm yet, so:
 ```
 git clone https://github.com/Nerojust/diskalibi.git
 cd diskalibi
 npm ci && npm run build && npm link
 ```
 
-## Use
-```
-diskalibi            # what grew, and what is biggest
-diskalibi clean      # sweep, choose, then remove
-diskalibi receipt    # what the last cleanup really freed
-```
+## Use it
+**1. `diskalibi`: who ate my disk?** Shows what grew and what's biggest. It deletes nothing.
 
-## What it looks like
-Shown with example data.
+![What grew since the last scan, and the biggest folders](docs/images/overview.png)
 
-**See what grew**
+**2. `diskalibi clean`: the line-up.** Pick the guilty ones, then confirm.
 
-![diskalibi listing the folders that grew since the last scan and the biggest folders](docs/images/overview.png)
+| Key | What it does |
+|---|---|
+| `↑` `↓` | Move |
+| `space` | Pick one |
+| `a` | Pick everything that can be rebuilt |
+| `t` | Switch between deleting permanently and the Trash |
+| `enter` | Continue to the final question |
+| `q` | Leave. Nothing happens, no hard feelings |
 
-**Choose what goes, and whether to delete it or move it to the Trash**
+**3. `diskalibi receipt`: the proof.** Shows what the last cleanup really freed.
 
-![The clean checklist: items that can be rebuilt, items that need a decision, and a switch between deleting permanently and the Trash](docs/images/checklist.png)
+![The final question, then a receipt](docs/images/receipt.png)
 
-**Confirm, then see what was freed**
+## The usual suspects
+- **Can be rebuilt:** `node_modules` (of course), other build folders, and caches from Gradle, npm, Yarn, CocoaPods, Homebrew, Xcode and Chrome.
+- **Needs your decision:** old installers, big files you haven't touched in 90 days, unused app caches, Xcode archives and device files, and leftovers from apps you removed. `a` never picks these, so you choose them one by one.
 
-![A final question listing the chosen items, followed by a receipt of the space freed](docs/images/receipt.png)
+## Will it eat my homework?
+It tries very hard not to.
 
-## What it looks for
-- **Developer caches:** Gradle, npm, Yarn, CocoaPods, Homebrew, Xcode, Chrome
-- **Build folders in any project:** `node_modules`, Rust `target`, `Pods`, Gradle `build`, `.next`, `.dart_tool`
-- **For you to decide:** old installers, large files unchanged for 90 days, unused app caches, leftovers from removed apps, Xcode archives
+- **Nothing is picked for you**, and nothing goes until you say yes.
+- **Deleting is permanent.** Not sure? Press `t` and use the Trash. The space comes back when you empty it.
+- **Anything changed in the last 14 days is left alone.** So are caches whose tool is running.
+- **Build folders get searched first.** If git tracks something inside, or doesn't ignore it, the folder is left alone. If there are keys, databases, documents or finished apps inside, you're asked to decide.
+- **Photos, Mail, Messages, passwords and the cloud folders it recognises** (Dropbox, OneDrive, Google Drive and others) are off limits.
+- **It asks before searching** Desktop, Documents, Downloads, Movies and Music. It never asks for your password.
+- **It sends nothing from your computer.** What happens on your disk stays on your disk.
 
-`clean` asks before searching Desktop, Documents, Downloads, Movies and Music, and macOS may then ask you to allow it. `--all` says yes in advance. If macOS blocks a folder, diskalibi names it and offers to open the Full Disk Access settings. It never asks for your password.
+## The small print, in normal-sized print
+- **Edits you made inside `node_modules` or `Pods` are lost.** It can't spot them. (We've all done it.)
+- **It doesn't recognise every sync app.** An unknown one looks like an ordinary folder.
+- **iCloud:** if it syncs your Desktop and Documents, removing something there removes it from your other devices too.
+- **The first run is a guess.** It has no history yet, so it estimates growth from file dates.
+- **Caches you moved somewhere unusual** won't be found.
 
-## What it promises
-- Nothing starts selected, and nothing is removed until you choose it and confirm.
-- You choose what happens: delete permanently, which gives the space back straight away, or press `t` to move items to the Trash, which you can undo.
-- `a` selects everything that can be rebuilt. Items that need your decision are only ever selected one at a time.
-- A build folder is left alone if git tracks or does not ignore anything in it, or if another git project is inside. It is listed under "needs your decision" if it holds finished apps, keys, databases, documents or files the build may not have made.
-- `node_modules` and `Pods` are the exception: packages ship files like that, so they are not checked for them. Any edits you made inside those two are lost.
-- Anything changed, copied or unpacked in the last 14 days is left alone, as is a known cache whose tool is running. Both are checked again just before removal.
-- It never follows links, never touches another disk or a connected iPhone, and never asks for your password.
-- Photos, Mail, Messages, keys and cloud folders it recognises, such as Dropbox, OneDrive, Google Drive and Syncthing, are never touched. Other synced folders look like ordinary ones. If iCloud syncs your Desktop and Documents, removing items there with `--all` removes them from your other devices too.
-- diskalibi sends nothing from your computer.
+Keep backups. That's good advice even without diskalibi.
 
-## Scripts
+## For scripts
 ```
 diskalibi clean --yes --rule gradle --rule xcode-derived
 ```
-`--yes` always needs a named rule and never includes items that need a decision.
+`--yes` skips the questions, so you must name what to clean. It never includes items that need your decision. Add `--all` to include Desktop, Documents and the rest, or `--trash` to use the Trash. `diskalibi --help` lists every rule.
 
-Exit codes: 0 finished, 1 something could not be removed, 2 nothing done (wrong options, or nobody to ask), 130 stopped.
+Exit codes: `0` finished, `1` something couldn't be removed, `2` nothing done, `130` stopped.
 
-## Known limits
-- The first run has no history, so growth is estimated from file creation dates.
-- With the Trash, space comes back only when you empty the Trash.
-- Custom cache locations are not detected.
-
-## As a library
+## For your own code
 ```ts
 import { plan, execute } from 'diskalibi';
 const { items } = await plan({ home: process.env.HOME! });
 const chosen = items.filter(item => item.ruleId === 'gradle' && !item.review).map(item => ({ ...item, selected: true }));
 const receipt = await execute(chosen, { home: process.env.HOME! });
 ```
+This really deletes things, without asking. Only give `execute` items that came from `plan`.
 
-`execute` skips items that are not `selected`. Otherwise it trusts what it is given, so only pass it items from `plan`.
-
-Apache-2.0. Provided without warranty; keep backups.
+## Licence
+Apache-2.0. No warranty: the files have alibis, we have a disclaimer.
