@@ -15,6 +15,12 @@ npm install -g diskalibi
 ```
 Just want a quick look? `npx diskalibi` runs it without installing.
 
+**On Linux or Windows?** There's a test version:
+```
+npm install -g diskalibi@next
+```
+On Linux it can report and clean. On Windows it only reports: it can't remove anything yet. It hasn't been tried on many real computers, so please [say what you find](https://github.com/Nerojust/diskalibi/issues).
+
 ## Use it
 **1. `diskalibi`: who ate my disk?** Shows what grew and what's biggest. It deletes nothing.
 
