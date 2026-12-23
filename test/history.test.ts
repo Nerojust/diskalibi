@@ -82,3 +82,11 @@ test('ignores saved scans with the wrong shape', async t => {
   await writeFile(join(dir, '2020-01-03.json'), 'null');
   assert.equal((await loadScans(dir)).length, 1);
 });
+
+test('tidying old scans never touches other files', async t => {
+  const dir = await tempHome(t);
+  for (let i = 0; i < 40; i++) await writeFile(join(dir, `invoice-${i}.json`), '{}');
+  for (const name of ['2020-01-01-notes.json', 'x2020-01-01.json']) await writeFile(join(dir, name), '{}');
+  for (let day = 0; day < 33; day++) await saveScan(dir, make({}, { takenAt: Date.now() - day * DAY }));
+  assert.equal((await readdir(dir)).length, 42 + 30);
+});
