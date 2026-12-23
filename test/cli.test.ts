@@ -125,3 +125,16 @@ test('receipt with no history', async t => {
 test('hides control characters in file names', () => {
   assert.equal(show('/h/a\x1b[31mb\u202e', '/h'), '~/a?[31mb?');
 });
+
+test('every command opens with the name and byline', async t => {
+  const home = await tempHome(t);
+  for (const argv of [[], ['clean'], ['receipt'], ['--help']]) {
+    const { text } = await run(home, argv, { overrides: quiet });
+    assert.ok(text.startsWith('diskalibi: every file needs an alibi\nby Nerojust\n'), argv.join() || 'why');
+  }
+});
+
+test('the byline is dimmed only when colour is on', async t => {
+  const { text } = await run(await tempHome(t), ['receipt'], { color: true });
+  assert.match(text, /\x1b\[2mby Nerojust\x1b\[0m/);
+});

@@ -1,4 +1,5 @@
 # diskalibi
+<sub>by Nerojust</sub>
 
 Every file needs an alibi. diskalibi explains what filled your Mac's disk, helps you remove what you don't need, then proves what was freed.
 

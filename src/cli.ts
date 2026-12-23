@@ -15,12 +15,11 @@ export type Io = {
   ask?: (question: string) => Promise<string>;
   progress?: (text: string) => void;
   signal?: AbortSignal;
+  color?: boolean;
   overrides?: { plan?: Partial<PlanOptions>; execute?: Partial<ExecuteOptions> };
 };
 
-const HELP = `diskalibi: every file needs an alibi
-
-  diskalibi            Show what grew and what is biggest
+const HELP = `  diskalibi            Show what grew and what is biggest
   diskalibi clean      Sweep for everything you could remove, then ask
   diskalibi receipt    Show what the last cleanup really freed
 
@@ -58,6 +57,8 @@ export async function main(argv: string[], io: Io): Promise<number> {
     return 2;
   }
   const { values, positionals } = parsed;
+  io.out('diskalibi: every file needs an alibi');
+  io.out(io.color ? '\x1b[2mby Nerojust\x1b[0m\n' : 'by Nerojust\n');
   if (values.help) {
     io.out(HELP + RULE_IDS.join(', '));
     return 0;

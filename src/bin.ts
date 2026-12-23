@@ -25,4 +25,5 @@ process.exitCode = await main(process.argv.slice(2), {
   ask: interactive ? ask : undefined,
   progress: process.stderr.isTTY ? text => process.stderr.write(`\r\x1b[K${text}`) : undefined,
   signal: stop.signal,
+  color: process.stdout.isTTY && !process.env.NO_COLOR,
 });
