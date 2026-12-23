@@ -164,6 +164,18 @@ Starter rules (find and record each tool's official documentation as `source`):
 - [ ] **Step 3:** Implement. Homebrew applies its own 14-day limit, so skip the age check for it and show its size as `up to`. Get processes from `ps -axo comm=`. Run commands from the home folder without a shell. Every item must pass `check`.
 - [ ] **Step 4:** Run `npm test && npm run typecheck`. Expected: PASS. Commit `feat: cleaning rules and plan`.
 
+### Task 4b: General sweep
+
+**Files:** Create `src/sweep.ts`, `test/sweep.test.ts`; modify `src/plan.ts`, `src/guard.ts`
+
+**Produces:** `sweep(options: { home: string; all?: boolean; now?: number }): Promise<{ projects: Found[]; files: Found[] }>` where `Found = { ruleId: string; name: string; path: string }`. `Item` gains `review: boolean` (interactive confirmation only).
+
+Build folders: `node_modules` (package.json and lockfile), `target` (Cargo.toml and Cargo.lock), `Pods` (Podfile.lock), `build` (build.gradle or build.gradle.kts), `.next` (package.json), `.dart_tool` (pubspec.lock).
+
+- [ ] **Step 1:** Write failing tests: finds each build folder with its marker and ignores it without one; finds a large old file and an old installer; ignores a large recent file; review items start unticked with action `trash`; guard allows a single file in Documents with `trash` and refuses a folder there; hidden folders and `.app` bundles are not searched; an unclaimed app cache is offered, `com.apple.*` is not.
+- [ ] **Step 2:** Run `npm test`. Expected: the new tests FAIL.
+- [ ] **Step 3:** Implement, then run `npm test && npm run typecheck`. Expected: PASS. Commit `feat: general sweep`.
+
 ### Task 5: Removal and receipt
 
 **Files:** Create `src/execute.ts`, `test/execute.test.ts`

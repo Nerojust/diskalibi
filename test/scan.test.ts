@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import { chmod, link, lstat, mkdir, symlink } from 'node:fs/promises';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { scan } from '../src/scan.ts';
+import { MB, put, tempHome } from './helpers.ts';
+
+test('counts a hard-linked file once', async t => {
+  const home = await tempHome(t);
+  const file = await put(join(home, 'a/one'));
+  await link(file, join(home, 'a/two'));
+  const result = await scan({ home });
+  assert.equal(result.folders[home]?.bytes, (await lstat(file)).blocks * 512);
+});
+
+test('does not follow links', async t => {
+  const home = await tempHome(t);
+  await put(join(home, 'big/file'), 3 * MB);
+  await mkdir(join(home, 'other'));
+  await symlink(join(home, 'big'), join(home, 'other/link'));
+  const result = await scan({ home });
+  assert.equal(result.folders[join(home, 'other')], undefined);
+  assert.equal(result.folders[home]?.bytes, result.folders[join(home, 'big')]?.bytes);
+});
+
+test('skips another volume', async t => {
+  const home = await tempHome(t);
+  await put(join(home, 'mac/file'), 2 * MB);
+  await put(join(home, 'mounted/file'), 2 * MB);
+  const result = await scan({ home, deviceOf: async p => (p.includes('mounted') ? 2 : 1) });
+  assert.equal(result.folders[join(home, 'mounted')], undefined);
+  assert.deepEqual(result.skipped, [{ path: join(home, 'mounted'), reason: 'other-volume' }]);
+  assert.equal(result.folders[home]?.complete, true);
+});
+
+test('skips private folders unless all is set', async t => {
+  const home = await tempHome(t);
+  await put(join(home, 'Documents/a'), 2 * MB);
+  await put(join(home, 'work/b'), 2 * MB);
+  const normal = await scan({ home });
+  assert.equal(normal.folders[join(home, 'Documents')], undefined);
+  assert.deepEqual(normal.skipped, [{ path: join(home, 'Documents'), reason: 'private' }]);
+  assert.equal(normal.folders[home]?.complete, false);
+  const all = await scan({ home, all: true });
+  assert.ok((all.folders[join(home, 'Documents')]?.bytes ?? 0) >= 2 * MB);
+});
+
+test('unreadable folder marks its parents incomplete', async t => {
+  const home = await tempHome(t);
+  await put(join(home, 'a/visible'), 2 * MB);
+  await put(join(home, 'a/locked/file'));
+  await chmod(join(home, 'a/locked'), 0);
+  const result = await scan({ home }).finally(() => chmod(join(home, 'a/locked'), 0o700));
+  assert.equal(result.folders[join(home, 'a')]?.complete, false);
+  assert.equal(result.folders[home]?.complete, false);
+  assert.equal(result.skipped[0]?.reason, 'permission');
+});
+
+test('abort returns partial results', async t => {
+  const home = await tempHome(t);
+  await put(join(home, 'a/file'));
+  const result = await scan({ home, signal: AbortSignal.abort() });
+  assert.equal(result.complete, false);
+});
