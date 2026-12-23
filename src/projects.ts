@@ -14,7 +14,7 @@ export const KINDS: Kind[] = [
   { id: 'pods', name: 'CocoaPods', folder: 'Pods', beside: [['Podfile.lock']],
     cost: 'Run pod install to get it back', source: 'https://guides.cocoapods.org/using/using-cocoapods.html' },
   { id: 'gradle-build', name: 'Gradle build', folder: 'build', beside: [['build.gradle', 'build.gradle.kts']],
-    cost: 'The next Gradle build starts from scratch', source: 'https://docs.gradle.org/current/userguide/directory_layout.html' },
+    cost: 'The next Gradle build starts from scratch; any APK or AAB built there goes too', source: 'https://docs.gradle.org/current/userguide/directory_layout.html' },
   { id: 'next-build', name: 'Next.js build', folder: '.next', beside: [['package.json']],
     cost: 'Run next build to get it back', source: 'https://nextjs.org/docs/app/api-reference/config/next-config-js/distDir' },
   { id: 'dart-tool', name: 'Dart build', folder: '.dart_tool', beside: [['pubspec.lock']],

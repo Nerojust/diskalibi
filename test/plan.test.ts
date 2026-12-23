@@ -143,3 +143,17 @@ test('leftovers from removed apps are offered for review only', async t => {
   assert.equal(items[0]!.review, true);
   assert.deepEqual(items[0]!.action, { type: 'trash' });
 });
+
+test('caches skipped because a tool is running come first, with their size', async t => {
+  const home = await tempHome(t);
+  await put(join(home, '.gradle/caches/8.1/file'), 2 * MB);
+  await put(join(home, 'Library/Caches/Google/Chrome/Default/file'), 9 * MB);
+  const { skipped } = await make(home, { running: async () => ['gradle build'] });
+  assert.equal(skipped[0]!.name, 'Gradle cache');
+  assert.match(skipped[0]!.reason, /is running/);
+  assert.ok(skipped[0]!.bytes >= 2 * MB);
+});
+
+test('Gradle build folders warn about finished apps inside', () => {
+  assert.match(KINDS.find(kind => kind.id === 'gradle-build')!.cost, /APK/);
+});

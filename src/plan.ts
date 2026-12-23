@@ -96,7 +96,7 @@ export async function plan(options: PlanOptions): Promise<Plan> {
     if (!info?.isDirectory()) continue;
     const busy = rule.processes.find(name => isRunning(name, commands));
     if (busy) {
-      skip(rule.name, `${busy.replace(/^org\..*\.|\.(sh|rb)$/g, '')} is running`);
+      skip(rule.name, `${busy.replace(/^org\..*\.|\.(sh|rb)$/g, '')} is running; close it and try again`, (await measure(location, { signal }).catch(() => ({ bytes: 0 }))).bytes);
       continue;
     }
     if (rule.action.type === 'command' && !(await hasTool(rule.action.argv[0]!))) {
@@ -150,8 +150,11 @@ export async function plan(options: PlanOptions): Promise<Plan> {
   progress?.('');
 
   items.sort((a, b) => Number(a.review) - Number(b.review) || b.bytes - a.bytes);
-  return { items, skipped: [...skipped.values()].sort((a, b) => b.bytes - a.bytes) };
+  return { items, skipped: [...skipped.values()].sort((a, b) => Number(isBusy(b)) - Number(isBusy(a)) || b.bytes - a.bytes) };
 }
+
+/** The one kind of skip a person can fix right now. */
+const isBusy = (entry: { reason: string }): boolean => entry.reason.includes(' is running;');
 
 async function folders(path: string): Promise<string[]> {
   const entries = await readdir(path, { withFileTypes: true }).catch(() => []);
