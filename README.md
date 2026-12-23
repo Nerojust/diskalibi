@@ -16,7 +16,7 @@ npx diskalibi receipt    # what the last cleanup really freed
 - **Build folders in any project:** `node_modules`, Rust `target`, `Pods`, Gradle `build`, `.next`, `.dart_tool`
 - **For you to decide:** old installers, large files unchanged for 90 days, unused app caches, leftovers from removed apps, Xcode archives
 
-Desktop, Documents, Downloads and other private folders are searched only with `--all`, because macOS asks for permission.
+`clean` asks before searching Desktop, Documents, Downloads, Movies and Music, and macOS may then ask you to allow it. `--all` says yes in advance. If macOS blocks a folder, diskalibi names it and offers to open the Full Disk Access settings. It never asks for your password.
 
 ## What it promises
 - Nothing is removed until you confirm. Items that need your decision start unticked.

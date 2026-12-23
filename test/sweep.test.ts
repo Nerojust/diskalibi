@@ -40,7 +40,7 @@ test('does not search hidden folders, apps or libraries', async t => {
     await put(join(home, place, 'big.bin'), 2 * MB);
   }
   await age(home, 200);
-  assert.deepEqual(await sweep({ home, limits: { large: MB, installer: MB } }), { projects: [], files: [] });
+  assert.deepEqual(await sweep({ home, limits: { large: MB, installer: MB } }), { projects: [], files: [], blocked: [] });
 });
 
 test('does not search cloud folders or virtual machines', async t => {

@@ -162,7 +162,7 @@ export async function plan(options: PlanOptions): Promise<Plan> {
   progress?.('');
 
   items.sort((a, b) => Number(a.review) - Number(b.review) || b.bytes - a.bytes);
-  return { items, skipped: [...skipped.values()].sort((a, b) => Number(isBusy(b)) - Number(isBusy(a)) || b.bytes - a.bytes) };
+  return { items, skipped: [...skipped.values()].sort((a, b) => Number(isBusy(b)) - Number(isBusy(a)) || b.bytes - a.bytes), blocked: found.blocked };
 }
 
 /** The one kind of skip a person can fix right now. */

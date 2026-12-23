@@ -16,6 +16,8 @@ export type Io = {
   progress?: (text: string) => void;
   signal?: AbortSignal;
   color?: boolean;
+  /** Opens the Full Disk Access page of System Settings. */
+  openSettings?: () => Promise<void>;
   overrides?: { plan?: Partial<PlanOptions>; execute?: Partial<ExecuteOptions> };
 };
 
@@ -85,6 +87,9 @@ export async function main(argv: string[], given: Io): Promise<number> {
   return why(values.all ?? false, io);
 }
 
+const PERSONAL = 'Desktop, Documents, Downloads, Movies and Music';
+const isYes = (answer: string): boolean => /^y(es)?$/i.test(answer.trim());
+
 async function clean({ all, yes, trash, only }: { all: boolean; yes: boolean; trash: boolean; only: string[] }, io: Io): Promise<number> {
   const unknown = only.find(id => !RULE_IDS.includes(id));
   if (unknown !== undefined) {
@@ -101,6 +106,9 @@ async function clean({ all, yes, trash, only }: { all: boolean; yes: boolean; tr
     return 2;
   }
 
+  if (!all && !yes && io.ask) {
+    all = isYes(await io.ask(`Also search ${PERSONAL}? macOS may ask you to allow it. (y/N) `));
+  }
   const found = await plan({ home: io.home, all, trash, signal: io.signal, progress: io.progress, ...io.overrides?.plan });
   if (io.signal?.aborted) {
     io.out('Stopped. Nothing was removed.');
@@ -108,8 +116,15 @@ async function clean({ all, yes, trash, only }: { all: boolean; yes: boolean; tr
   }
   const items = only.length ? found.items.filter(item => only.includes(item.ruleId)) : found.items;
   printPlan(items, found.skipped, io);
-  if (!all) io.out('\nDesktop, Documents, Downloads and other private folders were not searched. Add --all to include them.');
+  if (!all) io.out(`\n${PERSONAL} were not searched. Add --all to include them.`);
   else io.out('\nIf iCloud syncs your Desktop and Documents, removing items there removes them from your other devices too.');
+  if (found.blocked.length) {
+    io.out(`\nmacOS did not allow searching: ${found.blocked.slice(0, 5).map(path => show(path, io.home)).join(', ')}${found.blocked.length > 5 ? ` and ${found.blocked.length - 5} more` : ''}`);
+    io.out('To include them, give your terminal app Full Disk Access in System Settings, then reopen it and run this again.');
+    if (!yes && io.ask && io.openSettings && isYes(await io.ask('Open System Settings there now? (y/N) '))) {
+      await io.openSettings().catch(() => io.out('Could not open it. Go to Privacy & Security, then Full Disk Access.'));
+    }
+  }
   if (!items.length) return 0;
 
   if (!yes) {
@@ -131,7 +146,7 @@ async function clean({ all, yes, trash, only }: { all: boolean; yes: boolean; tr
         io.out(line(item, Number(answer) - 1));
       } else if (/^\d+$/.test(answer)) {
         io.out(`There is no item ${answer}.`);
-      } else if (answer === 'y' || answer === 'yes') {
+      } else if (isYes(answer)) {
         break;
       } else {
         io.out('Nothing was removed.');
@@ -218,6 +233,7 @@ async function why(all: boolean, io: Io): Promise<number> {
   const missed = Math.max(0, now.total - now.free - (now.folders[now.root]?.bytes ?? 0));
   const priv = now.skipped.some(skip => skip.reason === 'private');
   io.out(`\nNot examined: ${size(missed)} (system files, folders without permission${priv ? ', private folders: add --all to include them' : ''})`);
+  if (now.skipped.some(skip => skip.reason === 'permission')) io.out('To see more, give your terminal app Full Disk Access in System Settings > Privacy & Security.');
   io.out('See what you can remove: diskalibi clean');
 
   if (!now.complete) return 130;

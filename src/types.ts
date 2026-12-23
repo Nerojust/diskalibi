@@ -68,7 +68,12 @@ export type Item = {
   upTo: boolean;
 };
 
-export type Plan = { items: Item[]; skipped: { name: string; reason: string; bytes: number }[] };
+export type Plan = {
+  items: Item[];
+  skipped: { name: string; reason: string; bytes: number }[];
+  /** Folders macOS did not let us search. */
+  blocked: string[];
+};
 
 export type Limits = { large: number; installer: number; cache: number };
 

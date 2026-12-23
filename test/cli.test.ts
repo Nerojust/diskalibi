@@ -62,7 +62,7 @@ test('answering anything but y removes nothing', async t => {
   const { home, gradle } = await withCaches(t);
   for (const answer of ['', 'n', 'nope', '99']) {
     let asked = 0;
-    const { code, text } = await run(home, ['clean'], { overrides: quiet, ask: async () => (asked++ ? '' : answer) });
+    const { code, text } = await run(home, ['clean', '--all'], { overrides: quiet, ask: async () => (asked++ ? '' : answer) });
     assert.equal(code, 0);
     assert.match(text, /Nothing was removed/);
   }
@@ -72,7 +72,7 @@ test('answering anything but y removes nothing', async t => {
 test('typing a number unticks that item, then y removes the rest', async t => {
   const { home, gradle, chrome } = await withCaches(t);
   const answers = ['1', 'y'];
-  const { code, text } = await run(home, ['clean'], { overrides: quiet, ask: async () => answers.shift()! });
+  const { code, text } = await run(home, ['clean', '--all'], { overrides: quiet, ask: async () => answers.shift()! });
   assert.equal(code, 0);
   assert.equal(await exists(gradle), true);
   assert.equal(await exists(chrome), false);
@@ -142,7 +142,7 @@ test('the byline is dimmed only when colour is on', async t => {
 test('says plainly that removal is permanent, and deletes for good', async t => {
   const { home, gradle } = await withCaches(t);
   let question = '';
-  const { text } = await run(home, ['clean'], { overrides: quiet, ask: async asked => { question = asked; return 'y'; } });
+  const { text } = await run(home, ['clean', '--all'], { overrides: quiet, ask: async asked => { question = asked; return 'y'; } });
   assert.match(question, /Permanently delete .*cannot be undone/s);
   assert.equal(await exists(gradle), false);
   assert.doesNotMatch(text, /Trash/);
@@ -151,7 +151,7 @@ test('says plainly that removal is permanent, and deletes for good', async t => 
 test('--trash moves items to the Trash instead', async t => {
   const { home } = await withCaches(t);
   let question = '';
-  const { text } = await run(home, ['clean', '--trash'], { overrides: quiet, ask: async asked => { question = asked; return 'y'; } });
+  const { text } = await run(home, ['clean', '--all', '--trash'], { overrides: quiet, ask: async asked => { question = asked; return 'y'; } });
   assert.match(question, /Move .* to the Trash/s);
   assert.match(text, /when you empty the Trash/);
 });
@@ -176,4 +176,42 @@ test('progress text cannot carry control characters', async t => {
 test('--all warns that iCloud may delete items on other devices', async t => {
   const { home } = await withCaches(t);
   assert.match((await run(home, ['clean', '--all'], { overrides: quiet })).text, /iCloud/);
+});
+
+test('asks before searching personal folders, and searches them only on yes', async t => {
+  const home = await tempHome(t);
+  const modules = join(home, 'Documents/app/node_modules');
+  await put(join(modules, 'file'), 2 * MB);
+  for (const name of ['package.json', 'yarn.lock']) await put(join(home, 'Documents/app', name), 10);
+  await age(home, 30);
+  const questions: string[] = [];
+  const ask = (answers: string[]) => async (question: string) => { questions.push(question); return answers.shift() ?? ''; };
+  const no = await run(home, ['clean'], { overrides: quiet, ask: ask(['n']) });
+  assert.match(questions[0]!, /Desktop, Documents, Downloads.*macOS may ask/s);
+  assert.doesNotMatch(no.text, /node_modules/);
+  const yes = await run(home, ['clean'], { overrides: quiet, ask: ask(['y', 'n']) });
+  assert.match(yes.text, /node_modules: app/);
+  assert.equal(await exists(modules), true);
+});
+
+test('offers to open System Settings when macOS blocks a folder, and only then', async t => {
+  const { home } = await withCaches(t);
+  let opened = 0;
+  const openSettings = async () => { opened++; };
+  const questions: string[] = [];
+  const ask = async (question: string) => { questions.push(question); return /System Settings/.test(question) ? 'y' : 'n'; };
+  await run(home, ['clean', '--all'], { overrides: quiet, ask, openSettings });
+  assert.equal(opened, 0);
+  await put(join(home, 'Documents/file'), 10);
+  await chmod(join(home, 'Documents'), 0);
+  const { text } = await run(home, ['clean', '--all'], { overrides: quiet, ask, openSettings }).finally(() => chmod(join(home, 'Documents'), 0o700));
+  assert.equal(opened, 1);
+  assert.match(text, /~\/Documents/);
+  assert.match(text, /Full Disk Access/);
+});
+
+test('scripts are never asked about access', async t => {
+  const { home } = await withCaches(t);
+  const ask = async () => assert.fail('asked');
+  assert.equal((await run(home, ['clean', '--yes', '--rule', 'gradle'], { overrides: quiet, ask })).code, 0);
 });

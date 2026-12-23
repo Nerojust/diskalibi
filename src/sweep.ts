@@ -16,7 +16,7 @@ export type Found = { ruleId: string; name: string; path: string };
 export type SweepOptions = { home: string; all?: boolean; now?: number; limits?: Partial<Limits>; signal?: AbortSignal };
 
 /** Looks through the home folder for build folders and forgotten files. */
-export async function sweep(options: SweepOptions): Promise<{ projects: Found[]; files: Found[] }> {
+export async function sweep(options: SweepOptions): Promise<{ projects: Found[]; files: Found[]; blocked: string[] }> {
   const { all = false, now = Date.now(), signal } = options;
   const limits = { ...LIMITS, ...options.limits };
   const home = await realpath(options.home);
@@ -24,6 +24,7 @@ export async function sweep(options: SweepOptions): Promise<{ projects: Found[];
   const avoid = new Set([...NEVER, ...(all ? [] : PRIVATE)].map(name => join(home, name)));
   const projects: Found[] = [];
   const files: Found[] = [];
+  const blocked: string[] = [];
 
   async function visitFile(path: string): Promise<void> {
     const installer = INSTALLERS.has(extname(path).toLowerCase());
@@ -52,10 +53,12 @@ export async function sweep(options: SweepOptions): Promise<{ projects: Found[];
 
   const queue = [home];
   while (queue.length && !signal?.aborted) {
-    // Unreadable folders are simply not searched; `why` reports them.
-    const found = await Promise.all(queue.splice(-32).map(folder => visit(folder).catch(() => [])));
+    const found = await Promise.all(queue.splice(-32).map(folder => visit(folder).catch(error => {
+      if (error.code === 'EPERM' || error.code === 'EACCES') blocked.push(folder);
+      return [];
+    })));
     // One at a time: spreading a very large list overflows the stack.
     for (const list of found) for (const folder of list) queue.push(folder);
   }
-  return { projects, files };
+  return { projects, files, blocked };
 }

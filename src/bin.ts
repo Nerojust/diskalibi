@@ -1,6 +1,8 @@
 #!/usr/bin/env node
+import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { createInterface } from 'node:readline/promises';
+import { promisify } from 'node:util';
 import { main } from './cli.ts';
 
 const stop = new AbortController();
@@ -28,6 +30,9 @@ process.exitCode = await main(process.argv.slice(2), {
   out: line => console.log(line),
   ask: interactive ? ask : undefined,
   progress: process.stderr.isTTY ? text => process.stderr.write(`\r\x1b[K${text}`) : undefined,
+  openSettings: async () => {
+    await promisify(execFile)('/usr/bin/open', ['x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles']);
+  },
   signal: stop.signal,
   color: process.stdout.isTTY && !process.env.NO_COLOR,
 });

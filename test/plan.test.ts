@@ -97,7 +97,7 @@ test('a mounted device inside an item keeps it out of the plan', async t => {
 test('does nothing in an empty home', async t => {
   const home = await tempHome(t);
   await mkdir(join(home, 'Library'));
-  assert.deepEqual(await make(home), { items: [], skipped: [] });
+  assert.deepEqual(await make(home), { items: [], skipped: [], blocked: [] });
 });
 
 test('every rule has a source, reason and cost', () => {
