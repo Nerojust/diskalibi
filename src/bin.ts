@@ -8,10 +8,12 @@ import { pick } from './picker.ts';
 
 const stop = new AbortController();
 // Stays installed, so pressing again cannot kill a removal halfway.
-process.on('SIGINT', () => {
-  if (!stop.signal.aborted) process.stderr.write('\nStopping safely after the current step...\n');
-  stop.abort();
-});
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
+  process.on(signal, () => {
+    if (!stop.signal.aborted && signal !== 'SIGHUP') process.stderr.write('\nStopping safely after the current step...\n');
+    stop.abort();
+  });
+}
 const interactive = process.stdin.isTTY && process.stdout.isTTY;
 
 /** Throws away keys pressed before the question appeared, so they cannot answer it. */
@@ -52,4 +54,7 @@ process.exitCode = await main(process.argv.slice(2), {
   signal: stop.signal,
   color,
   pick: interactive ? (items, trash) => pick(items, { home: homedir(), color, trash, signal: stop.signal, stop: () => stop.abort() }) : undefined,
+}).catch((error: Error) => {
+  console.error(`diskalibi stopped: ${error.message.split('\n')[0]}`);
+  return 1;
 });

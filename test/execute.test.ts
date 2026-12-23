@@ -229,3 +229,22 @@ test('writes down what it is about to remove before removing it', async t => {
   }) });
   assert.match(log, /"starting".*a\/x|a\/x.*"starting"/);
 });
+
+test('a project that starts while others are being removed is left alone', async t => {
+  const home = await tempHome(t);
+  const items = [await item(join(home, 'a/node_modules')), await item(join(home, 'b/node_modules'))];
+  for (const one of items) Object.assign(one, { project: dirname(one.path), projectNewest: Infinity });
+  let asked = 0;
+  const running = async () => (asked++ ? [`cwd:${join(home, 'b')}/`] : []);
+  const receipt = await execute(items, { home, settleMs: 0, tools: tools([0], { running }) });
+  assert.deepEqual(receipt.outcomes.map(outcome => outcome.result), ['removed', 'skipped']);
+});
+
+test('an item that reached the Trash counts, even if the Trash command then fails', async t => {
+  const home = await tempHome(t);
+  const one = await item(join(home, 'a/x'), 'trash');
+  const trash = async (path: string) => { await rm(path, { recursive: true }); throw new Error('late'); };
+  const receipt = await execute([one], { home, settleMs: 0, tools: tools([0], { trash }) });
+  assert.equal(receipt.outcomes[0]!.result, 'trashed');
+  assert.ok(receipt.inTrash >= 2 * MB);
+});

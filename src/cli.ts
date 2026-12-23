@@ -176,22 +176,18 @@ function stopped(io: Io): number {
   return 130;
 }
 
-/** A last look at the choice. Everything that cannot be rebuilt is always listed in full. */
+/** A last look at every chosen item. Those that cannot be rebuilt come last, next to the question. */
 function printChosen(items: Item[], io: Io): void {
   const paint = painter(io.color ?? false);
   const row = (item: Item) => io.out(`  ${size(item.bytes).padStart(8)}  ${show(item.path, io.home)}`);
   const review = items.filter(item => item.review);
   const safe = items.filter(item => !item.review);
+  if (safe.length) io.out(`\n${paint.bold(`You chose ${count(safe)} that can be rebuilt`)}`);
+  safe.forEach(row);
   if (review.length) io.out(`\n${paint.yellow(paint.bold(`You chose ${count(review)} that needed your decision`))}`);
   for (const item of review) {
     row(item);
     io.out(paint.yellow(`            ${clear(item.cost)}`));
-  }
-  if (safe.length) io.out(`\n${paint.bold(`You chose ${count(safe)} that can be rebuilt`)}`);
-  safe.slice(0, 12).forEach(row);
-  if (safe.length > 12) {
-    const kinds = Map.groupBy(safe.slice(12), item => item.name.split(':')[0]!);
-    io.out(paint.dim(`  ...and ${safe.length - 12} more: ${[...kinds].map(([kind, list]) => `${list.length} ${clear(kind)}`).join(', ')}`));
   }
 }
 

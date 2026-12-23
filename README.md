@@ -45,7 +45,8 @@ It tries very hard not to.
 - **Nothing is picked for you**, and nothing goes until you say yes.
 - **Deleting is permanent.** Not sure? Press `t` and use the Trash. The space comes back when you empty it.
 - **Anything changed in the last 14 days is left alone.** So are caches whose tool is running.
-- **Build folders get searched first.** If git tracks something inside, or doesn't ignore it, the folder is left alone. If there are keys, databases, documents or finished apps inside, you're asked to decide.
+- **Build folders get searched first.** If git tracks something inside, or doesn't ignore it, the folder is left alone. Gradle, Rust, Next.js and Dart folders are also checked for common kinds of key, database, document and finished app. If one turns up, you're asked to decide.
+- **`node_modules` and `Pods` get a lighter check:** only for such files lying outside a package. Xcode build data is checked only for finished apps. The check goes by file name, so it can miss things. Don't store anything precious in a build folder.
 - **Photos, Mail, Messages, passwords and the cloud folders it recognises** (Dropbox, OneDrive, Google Drive and others) are off limits.
 - **It asks before searching** Desktop, Documents, Downloads, Movies and Music. It never asks for your password.
 - **It sends nothing from your computer.** What happens on your disk stays on your disk.
@@ -66,7 +67,7 @@ diskalibi clean --yes --rule gradle --rule xcode-derived
 ```
 `--yes` skips the questions, so you must name what to clean. It never includes items that need your decision. Add `--all` to include Desktop, Documents and the rest, or `--trash` to use the Trash. `diskalibi --help` lists every rule.
 
-Exit codes: `0` finished, `1` something couldn't be removed, `2` nothing done, `130` stopped.
+Exit codes: `0` finished, `1` something went wrong or couldn't be removed, `2` nothing done, `130` stopped. Items left alone at the last moment, because something changed, still count as `0`. The receipt names them.
 
 ## For your own code
 ```ts

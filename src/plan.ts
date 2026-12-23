@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import { check } from './guard.ts';
 import { inside } from './history.ts';
 import { findLeftovers } from './leftovers.ts';
-import { findRunning, isProjectRunning, systemProcesses } from './processes.ts';
+import { findRunning, projectProblem, systemProcesses } from './processes.ts';
 import { gitProblem, inspector, KINDS } from './projects.ts';
 import { RULES } from './rules.ts';
 import { measure, projectAge } from './scan.ts';
@@ -67,6 +67,7 @@ export async function plan(options: PlanOptions): Promise<Plan> {
     skipped.set(key, entry);
   }
 
+  progress?.('Checking what is running...');
   const commands = await running();
 
   async function add(candidate: Candidate): Promise<void> {
@@ -83,7 +84,8 @@ export async function plan(options: PlanOptions): Promise<Plan> {
     let changed = newest;
     let projectNewest: number | undefined;
     if (project) {
-      if (isProjectRunning(project, commands)) return skip(name, 'its project is running', bytes);
+      const running = await projectProblem(project, home, commands);
+      if (running) return skip(name, running, bytes);
       projectNewest = await projectAge(project, signal);
       if (projectNewest === Infinity) return skip(name, 'part of its project could not be read', bytes);
       changed = Math.max(newest, projectNewest);

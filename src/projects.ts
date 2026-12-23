@@ -42,9 +42,14 @@ const GRADLE_MAKES = new Set(['intermediates', 'outputs', 'classes', 'tmp', 'gen
 const RUST_MAKES = new Set(['debug', 'release', 'doc', 'package', 'tmp', 'build', 'criterion', 'nextest', 'rust-analyzer', 'CACHEDIR.TAG',
   '.rustc_info.json', '.rustdoc_fingerprint.json', '.future-incompat-report.json', '.fingerprint', '.DS_Store']);
 /** Folders named after a platform, such as aarch64-apple-darwin or wasm32-wasip1. */
-const PLATFORM = /^(wasm(32|64)-[a-z0-9-]+|[a-z0-9_]+-[a-z0-9_]+-[a-z0-9_-]+|flycheck\d*)$/;
+const PLATFORM = /^((aarch64|arm|thumb|x86_64|i[3-6]86|riscv|powerpc|mips|s390x|sparc|loongarch|wasm(32|64)|nvptx|bpf|avr)[\w.]*(-[\w.]+){1,3}|flycheck\d*)$/;
 const VERSION_CONTROL = new Set(['.git', '.hg', '.svn', '.jj']);
-const PRIVATE_FILE = /(-keypair\.json|\.(jks|keystore|p8|p12|pfx|pem|key|mobileprovision|db|db3|sqlite|sqlite3|realm|docx?|xlsx?|pptx?|odt|rtf|pdf|psd|ai|sketch|fig|pages|numbers))$|^\.env(\..+)?$/i;
+const PRIVATE_FILE = /(-keypair\.json|\.(jks|keystore|p8|p12|pfx|pem|key|mobileprovision|db|db3|sqlite|sqlite3|realm|docx?|xlsx?|pptx?|odt|rtf|pdf|psd|ai|sketch|fig|pages|numbers|kdbx|gpg|ppk))$|^\.env(\..+)?$|^id_(rsa|dsa|ecdsa|ed25519)$/i;
+/** Often someone's backup, but builds copy or make them in the folders named here. */
+const EXPORT = /\.(sql|dump|zip|7z|rar)$/i;
+const BUILT = new Set(['intermediates', 'resources', 'processedResources', 'classes', 'generated', 'tmp', 'caches', 'out', 'build']);
+/** Dot-folders in node_modules that package managers and tools fill. */
+const MANAGED = new Set(['.pnpm', '.store', '.bin', '.cache', '.vite']);
 const FINISHED = /\.(apk|aab|aar|ipa|dmg|pkg|app|xcarchive|msi|deb|rpm|appimage)$/i;
 
 /** Judged by folder names, as an app's own name may contain "debug". */
@@ -71,14 +76,20 @@ export function inspector(root: string, kindId?: string) {
     }
     if (VERSION_CONTROL.has(name)) keep ??= 'a git project or similar is inside it';
     if (name === 'sqflite_common_ffi') keep ??= 'it holds a database';
-    // Packages ship example keys and settings, so these two would always be flagged.
-    if (kindId === 'node-modules' || kindId === 'pods') return;
-    if (PRIVATE_FILE.test(name) && name !== 'debug.keystore') secret ??= `keys or data (${name})`;
+    if (kindId === 'node-modules' || kindId === 'pods') {
+      // Packages ship example keys and settings, so only look outside them.
+      const loose = parts.length === 1 || (kindId === 'node-modules' && parts[0]!.startsWith('.') && !MANAGED.has(parts[0]!));
+      if (loose && (PRIVATE_FILE.test(name) || EXPORT.test(name) || FINISHED.test(name))) secret ??= `a file that no package put there (${name})`;
+      return;
+    }
+    const native = kindId === 'gradle-build' || kindId === 'rust-target';
+    const exported = native && EXPORT.test(name) && !parts.some(part => BUILT.has(part));
+    if ((PRIVATE_FILE.test(name) || exported) && name !== 'debug.keystore') secret ??= `keys or data (${name})`;
     const known = kindId === 'gradle-build' ? GRADLE_MAKES.has(name) : kindId !== 'rust-target' || RUST_MAKES.has(name) || PLATFORM.test(name);
     if (parts.length === 1 && !known) strange ??= `${name}, which the build may not have made`;
-    if (isDebug(inside) || (kindId !== 'gradle-build' && kindId !== 'rust-target')) return;
-    const program = kindId === 'rust-target' && !isFolder && parts.at(-2) === 'release' && !name.includes('.');
-    if (FINISHED.test(name) || program || name === 'mapping.txt' || (parts.length > 1 && (parts[0] === 'libs' || parts[0] === 'distributions'))) decide ??= `finished files (${name})`;
+    if (isDebug(inside)) return;
+    const program = kindId === 'rust-target' && !isFolder && /(^|\/)release\/(examples\/)?[^/]+$/.test(inside) && /^[^.]+(\.(dylib|so|wasm))?$/.test(name);
+    if (FINISHED.test(name) || program || name === 'mapping.txt' || (native && parts.length > 1 && (parts[0] === 'libs' || parts[0] === 'distributions'))) decide ??= `finished files (${name})`;
   };
   return { visit, result: () => ({ keep, decide: secret ?? strange ?? decide }) };
 }

@@ -261,3 +261,10 @@ test('refuses to run as the administrator', async t => {
   assert.equal(code, 2);
   assert.match(text, /sudo/);
 });
+
+test('the last look names every item, however many there are', async t => {
+  const home = await tempHome(t);
+  for (let index = 0; index < 15; index++) await put(join(home, `.gradle/caches/v${index}/file`), 2 * MB);
+  const { text } = await run(home, ['clean', '--all'], { overrides: quiet, pick: pickAll(), ask: async () => 'n' });
+  for (let index = 0; index < 15; index++) assert.match(text, new RegExp(`caches/v${index}\\n`));
+});

@@ -1,11 +1,11 @@
 import { execFile } from 'node:child_process';
-import { appendFile, lstat, mkdir, readFile, rename, rm, statfs, writeFile } from 'node:fs/promises';
+import { appendFile, lstat, mkdir, readFile, realpath, rename, rm, statfs, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { check } from './guard.ts';
 import { dataDir } from './history.ts';
-import { findRunning, isProjectRunning, systemProcesses } from './processes.ts';
+import { findRunning, projectProblem, systemProcesses } from './processes.ts';
 import { gitProblem } from './projects.ts';
 import { measure, projectAge } from './scan.ts';
 import type { Item, Outcome, Receipt } from './types.ts';
@@ -45,17 +45,6 @@ const isGone = async (path: string): Promise<boolean> => lstat(path).then(() => 
 export async function execute(items: Item[], options: ExecuteOptions): Promise<Receipt> {
   const { home, signal, settleMs = 1000, progress } = options;
   const tools = { ...systemTools(home), ...options.tools };
-  // Listing programs takes a moment, so items removed within a few seconds share one list.
-  const { running } = tools;
-  let list: Promise<string[]> | undefined;
-  let listedAt = 0;
-  tools.running = () => {
-    if (!list || Date.now() - listedAt > 3000) {
-      list = running();
-      listedAt = Date.now();
-    }
-    return list;
-  };
   const data = dataDir(home);
   // On a full disk nothing can be written, and that is when cleaning matters most.
   let saved = true;
@@ -103,19 +92,20 @@ async function remove(item: Item, home: string, tools: Tools): Promise<Outcome> 
   const first = await allowed();
   if (!first.ok) return done('skipped', 0, first.reason);
   try {
+    const now = await measure(path);
+    if (!now.complete) return done('skipped', 0, 'part of it could not be read');
+    if (now.newest > item.newest) return done('skipped', 0, 'something inside changed after you reviewed it');
+    // Measuring can take a while, so ask what is running only now, afresh for every item.
     const commands = item.processes.length || item.project ? await tools.running() : [];
     const busy = findRunning(item.processes, commands);
     if (busy) return done('skipped', 0, `${busy} is running`);
     if (item.project) {
-      if (isProjectRunning(item.project, commands)) return done('skipped', 0, 'its project is running');
+      const running = await projectProblem(item.project, await realpath(home), commands);
+      if (running) return done('skipped', 0, running);
       if (await projectAge(item.project) > (item.projectNewest ?? 0)) return done('skipped', 0, 'its project changed after you reviewed it');
       const problem = await gitProblem(path);
       if (problem) return done('skipped', 0, problem);
     }
-    const now = await measure(path);
-    if (!now.complete) return done('skipped', 0, 'part of it could not be read');
-    if (now.newest > item.newest) return done('skipped', 0, 'something inside changed after you reviewed it');
-    // Measuring can take a while, so look once more at the very end.
     const last = await allowed();
     if (!last.ok) return done('skipped', 0, last.reason);
     size = now.bytes;
@@ -131,6 +121,7 @@ async function remove(item: Item, home: string, tools: Tools): Promise<Outcome> 
     else await rm(path, { recursive: true });
     return done('removed', Math.max(0, size - await sizeNow(path)));
   } catch (error) {
+    if (action.type === 'trash' && await isGone(path)) return done('trashed', size);
     // A failed removal may still have removed part of it, so count what is gone.
     const bytes = action.type === 'trash' ? 0 : Math.max(0, size - await sizeNow(path));
     return done('failed', bytes, (error as Error).message.split('\n')[0]);

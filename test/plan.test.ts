@@ -4,6 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { test } from 'node:test';
 import { plan, type PlanOptions } from '../src/plan.ts';
+import { parseProcesses } from '../src/processes.ts';
 import { KINDS } from '../src/projects.ts';
 import { RULES } from '../src/rules.ts';
 import { age, MB, NOW, put, tempHome } from './helpers.ts';
@@ -11,7 +12,7 @@ import { age, MB, NOW, put, tempHome } from './helpers.ts';
 const make = (home: string, extra: Partial<PlanOptions> = {}) =>
   plan({ home, now: NOW, viaNpx: false, running: async () => [], hasTool: async () => true, installedIds: async () => [], ...extra });
 
-test('offers an unused cache, ticked, with its cost', async t => {
+test('offers an unused cache as rebuildable, with its cost', async t => {
   const home = await tempHome(t);
   await put(join(home, '.gradle/caches/8.1/file'), 2 * MB);
   await age(join(home, '.gradle'), 20);
@@ -126,7 +127,7 @@ test('old large files, installers and app caches are offered for review only', a
     ['app-caches com.acme.app', 'installers tool.dmg', 'large-files film.mov']);
   for (const item of items) {
     assert.equal(item.review, true);
-    assert.equal(!item.review, false);
+    assert.equal(item.review, true);
     assert.deepEqual(item.action, { type: 'delete' });
   }
 });
@@ -342,12 +343,12 @@ test('keys, databases and documents make a build folder need a decision, even in
   const { items } = await make(home);
   assert.equal(items.length, 9);
   for (const item of items) {
-    assert.equal(!item.review, false, item.path);
+    assert.equal(item.review, true, item.path);
     assert.match(item.cost, /^Contains /, item.path);
   }
 });
 
-test('ordinary build output stays ticked', async t => {
+test('ordinary build output counts as rebuildable', async t => {
   const home = await tempHome(t);
   await gradle(home, 'app', 'intermediates/signing/debug.keystore');
   for (const file of ['debug/app', 'debug/deps/libx.rlib', 'release/deps/libx.rlib', 'aarch64-apple-darwin/debug/app', '.rustc_info.json']) await put(join(home, 'rs/target', file), MB);
@@ -399,4 +400,78 @@ test('nothing starts selected', async t => {
   await put(join(home, 'Library/Caches/com.acme.app/file'), 2 * MB);
   const { items } = await make(home, { limits: { cache: MB } });
   assert.deepEqual(items.map(item => item.selected), [false, false]);
+});
+
+const nodeProject = async (home: string, project: string, ...files: string[]) => {
+  for (const file of files) await put(join(home, project, 'node_modules', file), 2 * MB);
+  for (const file of ['package.json', 'yarn.lock']) await put(join(home, project, file), 10);
+};
+
+test('private files placed in node_modules or Pods outside a package need a decision', async t => {
+  const home = await tempHome(t);
+  const files = ['.env', 'data.sqlite', '.prisma/client/dev.db', 'thesis.docx', 'signing.p12', 'App.dmg'];
+  for (const [index, file] of files.entries()) await nodeProject(home, `n${index}`, file);
+  for (const [index, file] of ['key.p12', 'notes.docx'].entries()) {
+    await put(join(home, `p${index}/Pods`, file), 2 * MB);
+    for (const name of ['Podfile', 'Podfile.lock']) await put(join(home, `p${index}`, name), 10);
+  }
+  const { items } = await make(home);
+  assert.equal(items.length, 8);
+  for (const item of items) assert.match(item.cost, /^Contains /, item.path);
+});
+
+test('example files that packages and package managers ship are not flagged', async t => {
+  const home = await tempHome(t);
+  await nodeProject(home, 'app', 'psl/.env', '@scope/lib/test/key.pem', '.pnpm/x@1/node_modules/x/a.pem', '.cache/tool/cache.db', '.bin/tool');
+  const { items } = await make(home);
+  assert.deepEqual(items.map(item => item.review), [false]);
+});
+
+test('finished apps in Next.js and Dart build folders need a decision', async t => {
+  const home = await tempHome(t);
+  await put(join(home, 'a/.next/standalone/App.dmg'), 2 * MB);
+  await put(join(home, 'a/package.json'), 10);
+  await put(join(home, 'b/.dart_tool/out/app.apk'), 2 * MB);
+  for (const name of ['pubspec.yaml', 'pubspec.lock']) await put(join(home, 'b', name), 10);
+  assert.deepEqual((await make(home)).items.map(item => item.review), [true, true]);
+});
+
+test('more kinds of private file and finished program need a decision', async t => {
+  const home = await tempHome(t);
+  const rust = ['debug/id_rsa', 'debug/dump.sql', 'debug/backup.zip', 'debug/w.kdbx', 'release/libfoo.dylib', 'release/examples/tool', 'wasm32-wasip1/release/app.wasm', 'my-private-notes/a'];
+  for (const [index, file] of rust.entries()) {
+    await put(join(home, `r${index}/target`, file), 2 * MB);
+    for (const marker of ['Cargo.toml', 'Cargo.lock', 'target/CACHEDIR.TAG']) await put(join(home, `r${index}`, marker), 10);
+  }
+  for (const [index, file] of ['outputs/dump.sql', 'outputs/id_ed25519', 'packages/tool.zip'].entries()) await gradle(home, `g${index}`, file);
+  const { items } = await make(home);
+  assert.equal(items.length, 11);
+  for (const item of items) assert.equal(item.review, true, item.path);
+});
+
+test('SQL and zip files that builds copy or make are not flagged', async t => {
+  const home = await tempHome(t);
+  await gradle(home, 'a', 'resources/main/db/migration/V1.sql');
+  await gradle(home, 'b', 'intermediates/assets/x.zip');
+  assert.deepEqual((await make(home)).items.map(item => item.review), [false, false]);
+});
+
+test('a program running at the top of a workspace protects the packages inside', async t => {
+  const home = await tempHome(t);
+  await nodeProject(home, 'mono/packages/a', 'x/y');
+  await put(join(home, 'mono/pnpm-workspace.yaml'), 10);
+  const at = async (folder: string) => (await make(home, { running: async () => [`cwd:${folder}/`] })).items.length;
+  assert.equal(await at(join(home, 'mono')), 0);
+  assert.equal(await at(join(home, 'mono/packages')), 0);
+  assert.equal(await at(home), 1);
+  assert.equal(await at(join(home, 'mono/packages/b')), 1);
+});
+
+test('leaves projects alone when it cannot tell where programs are running', async t => {
+  const home = await tempHome(t);
+  await nodeProject(home, 'app', 'x/y');
+  await put(join(home, '.gradle/caches/8.1/file'), 2 * MB);
+  const { items, skipped } = await make(home, { running: async () => parseProcesses('80 1 node server.js', 70, '') });
+  assert.deepEqual(items.map(item => item.ruleId), ['gradle']);
+  assert.match(skipped[0]!.reason, /could not check/);
 });
