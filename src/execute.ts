@@ -5,7 +5,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { check, lockProblem } from './guard.ts';
 import { dataDir } from './history.ts';
-import { containerProblem, findRunning, projectProblem, systemProcesses } from './processes.ts';
+import { containerProblem, findRunning, NO_ANSWER, projectProblem, systemProcesses } from './processes.ts';
 import { gitProblem } from './projects.ts';
 import { measure, projectAge } from './scan.ts';
 import type { Item, Outcome, Receipt } from './types.ts';
@@ -45,6 +45,15 @@ const isGone = async (path: string): Promise<boolean> => lstat(path).then(() => 
 export async function execute(items: Item[], options: ExecuteOptions): Promise<Receipt> {
   const { home, signal, settleMs = 1000, progress } = options;
   const tools = { ...systemTools(home), ...options.tools };
+  // Waiting for a Docker that does not answer takes seconds, so do it once.
+  const { running } = tools;
+  let stuck: string[] | undefined;
+  tools.running = async () => {
+    if (stuck) return stuck;
+    const commands = await running();
+    if (commands.includes(NO_ANSWER)) stuck = commands;
+    return commands;
+  };
   const data = dataDir(home);
   // On a full disk nothing can be written, and that is when cleaning matters most.
   let saved = true;
@@ -59,7 +68,7 @@ export async function execute(items: Item[], options: ExecuteOptions): Promise<R
     if (!signal?.aborted) await log({ result: 'starting', path: item.path });
     const outcome: Outcome = signal?.aborted
       ? { path: item.path, ruleId: item.ruleId, bytes: 0, result: 'skipped', reason: 'you stopped the cleanup' }
-      : await remove(item, home, tools);
+      : await remove(item, home, tools, signal);
     outcomes.push(outcome);
     await log(outcome);
   }
@@ -83,7 +92,7 @@ export async function execute(items: Item[], options: ExecuteOptions): Promise<R
   return receipt;
 }
 
-async function remove(item: Item, home: string, tools: Tools): Promise<Outcome> {
+async function remove(item: Item, home: string, tools: Tools, signal?: AbortSignal): Promise<Outcome> {
   const { path, ruleId, action, within, identity } = item;
   const done = (result: Outcome['result'], bytes: number, reason?: string): Outcome => ({ path, ruleId, bytes, result, ...(reason && { reason }) });
   if (!item.selected) return done('skipped', 0, 'it was not selected');
@@ -113,6 +122,7 @@ async function remove(item: Item, home: string, tools: Tools): Promise<Outcome> 
     const last = await allowed();
     if (!last.ok) return done('skipped', 0, last.reason);
     size = now.bytes;
+    if (signal?.aborted) return done('skipped', 0, 'you stopped the cleanup');
   } catch (error) {
     return done('skipped', 0, `it could not be checked (${(error as Error).message.split('\n')[0]})`);
   }

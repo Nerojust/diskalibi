@@ -64,13 +64,15 @@ const systemMounts = async (): Promise<string[]> => parseMounts((await promisify
  * Why removing this would stop halfway, if it would: a folder that is read-only
  * or someone else's, or anything pinned with a lock or a special permission.
  */
-export async function lockProblem(path: string): Promise<string | undefined> {
+export async function lockProblem(path: string, user = process.getuid!()): Promise<string | undefined> {
   try {
     await access(dirname(path), constants.W_OK | constants.X_OK);
-    const { stdout } = await promisify(execFile)('/usr/bin/find', [path,
-      '(', '-flags', '+uchg,schg,uappnd,sappnd', '-o', '-acl', '-o', '-type', 'd', '(', '!', '-perm', '-300', '-o', '!', '-user', String(process.getuid!()), ')', ')',
-      '-print', '-quit']);
-    return stdout ? 'part of it is locked or belongs to someone else' : undefined;
+    const find = async (...args: string[]) => (await promisify(execFile)('/usr/bin/find', args)).stdout;
+    const pinned = ['-flags', '+uchg,schg,uappnd,sappnd'];
+    const found = await find(dirname(path), '-maxdepth', '0', ...pinned, '-print') || await find(path,
+      '(', ...pinned, '-o', '-acl', '-o', '-type', 'd', '(', '!', '-perm', '-300', '-o', '!', '-user', String(user), ')', ')',
+      '-print', '-quit');
+    return found ? 'part of it is locked or belongs to someone else' : undefined;
   } catch {
     return 'could not check whether part of it is locked';
   }

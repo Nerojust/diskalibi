@@ -276,3 +276,32 @@ test('does not claim space for files whose other copy stays', async t => {
   const receipt = await execute([one], { home, settleMs: 0, tools: tools([0, 2 * MB]) });
   assert.ok(receipt.expected < 2.5 * MB, String(receipt.expected));
 });
+
+test('stopping during the last checks removes nothing', async t => {
+  const home = await tempHome(t);
+  const one = await item(join(home, 'a/x'));
+  const stop = new AbortController();
+  const running = async () => { stop.abort(); return []; };
+  const receipt = await execute([one], { home, settleMs: 0, signal: stop.signal, tools: tools([0], { running }) });
+  assert.match(receipt.outcomes[0]!.reason!, /you stopped/);
+  assert.equal(await exists(one.path), true);
+});
+
+test('asks a Docker that does not answer only once', async t => {
+  const home = await tempHome(t);
+  let asked = 0;
+  const running = async () => { asked++; return ['box:?']; };
+  const receipt = await execute([await item(join(home, 'a/x')), await item(join(home, 'a/y'))], { home, settleMs: 0, tools: tools([0], { running }) });
+  assert.deepEqual(receipt.outcomes.map(outcome => outcome.result), ['skipped', 'skipped']);
+  assert.equal(asked, 1);
+});
+
+test('a removal that fails partway counts what is gone', async t => {
+  const home = await tempHome(t);
+  const one = await item(join(home, 'a/x'), 'command');
+  await put(join(one.path, 'other'), 3 * MB);
+  one.newest = Infinity;
+  const receipt = await execute([one], { home, settleMs: 0, tools: tools([0, 3 * MB], { run: async () => { await rm(join(one.path, 'other')); throw new Error('stopped'); } }) });
+  assert.equal(receipt.outcomes[0]!.result, 'failed');
+  assert.ok(Math.abs(receipt.outcomes[0]!.bytes - 3 * MB) < MB / 2);
+});

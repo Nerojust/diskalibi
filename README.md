@@ -44,7 +44,7 @@ It tries very hard not to.
 
 - **Nothing is picked for you**, and nothing goes until you say yes.
 - **Deleting is permanent.** Not sure? Press `t` and use the Trash. The space comes back when you empty it.
-- **Anything changed in the last 14 days is left alone.** So are caches whose tool is running, and anything a running Docker or Podman container uses.
+- **Anything changed in the last 14 days is left alone.** So are caches whose tool is running, and folders that running Docker or Podman containers use. If Docker or Podman is running but doesn't answer, everything is left alone.
 - **All or nothing.** If part of a folder is locked, the whole folder is left alone instead of being half deleted.
 - **Build folders get searched first.** If git tracks something inside, or doesn't ignore it, the folder is left alone. Gradle, Rust, Next.js and Dart folders are also checked for common kinds of key, database, document and finished app. If one turns up, you're asked to decide.
 - **`node_modules` and `Pods` get a lighter check:** only for such files lying outside a package. Xcode build data is checked only for finished apps. The check goes by file name, so it can miss things. Don't store anything precious in a build folder.
@@ -56,6 +56,8 @@ It tries very hard not to.
 - **Edits you made inside `node_modules` or `Pods` are lost.** It can't spot them. (We've all done it.)
 - **It doesn't recognise every sync app.** An unknown one looks like an ordinary folder.
 - **iCloud:** if it syncs your Desktop and Documents, removing something there removes it from your other devices too.
+- **Containers in other tools**, such as Lima on its own, aren't seen. Neither are folders attached through a named Docker volume.
+- **Projects that share files**, as pnpm can do, affect each other: cleaning one can make another look recently used for 14 days.
 - **The first run is a guess.** It has no history yet, so it estimates growth from file dates.
 - **Caches you moved somewhere unusual** won't be found.
 - **`npx` uses npm's cache**, so that cache is skipped when you run it that way. Install it to clean that one too.

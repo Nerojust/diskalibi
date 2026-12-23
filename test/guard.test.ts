@@ -1,8 +1,9 @@
+import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { lstat, mkdir, symlink } from 'node:fs/promises';
+import { lstat, mkdir, symlink, chmod } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { check, parseMounts } from '../src/guard.ts';
+import { check, parseMounts, lockProblem } from '../src/guard.ts';
 import { put, tempHome } from './helpers.ts';
 
 const quiet = { mounts: async () => [] };
@@ -127,4 +128,19 @@ test('refuses whole libraries and virtual machines, and anything inside them', a
     await put(join(home, 'stuff', name, 'disk'), 10);
     for (const path of [name, `${name}/disk`]) assert.equal((await check(join(home, 'stuff', path), { home, within: home, ...quiet })).ok, false, path);
   }
+});
+
+test('spots what would stop a removal halfway', async t => {
+  const home = await tempHome(t);
+  const path = join(home, 'a/x');
+  await mkdir(path, { recursive: true });
+  assert.equal(await lockProblem(path), undefined);
+  assert.match((await lockProblem(path, process.getuid!() + 1))!, /someone else/);
+  assert.match((await lockProblem(join(home, 'a/missing')))!, /could not check/);
+  await chmod(join(home, 'a'), 0o555);
+  const closed = await lockProblem(path).finally(() => chmod(join(home, 'a'), 0o755));
+  assert.ok(closed);
+  execFileSync('/usr/bin/chflags', ['uappnd', join(home, 'a')]);
+  const pinned = await lockProblem(path).finally(() => execFileSync('/usr/bin/chflags', ['nouappnd', join(home, 'a')]));
+  assert.match(pinned!, /locked/);
 });

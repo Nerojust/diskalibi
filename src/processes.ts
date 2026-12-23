@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { access } from 'node:fs/promises';
+import { access, realpath } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -33,55 +33,77 @@ export function parseProcesses(text: string, self: number, folders?: string): st
   return [...[...all.values()].map(entry => entry.command), ...places];
 }
 
-export async function systemProcesses(): Promise<string[]> {
-  const run = promisify(execFile);
-  // Without a UTF-8 language, accented names come out garbled.
-  const options = { maxBuffer: 64_000_000, timeout: 10_000, killSignal: 'SIGKILL' as const, env: { ...process.env, LC_ALL: 'en_US.UTF-8' } };
-  const [{ stdout }, folders] = await Promise.all([
-    run('/bin/ps', ['-axo', 'pid=,ppid=,command='], options),
-    // lsof reports an error when it cannot see some programs, but still lists the rest.
-    run('/usr/sbin/lsof', ['-a', '-w', '-d', 'cwd', '-Fpn'], options).then(result => result.stdout, error => (error.killed ? '' : String(error.stdout ?? ''))),
-  ]);
-  const commands = parseProcesses(stdout, process.pid, folders);
-  return [...commands, ...await containerFolders(commands)];
-}
-
-/** Programs that run containers in the background. */
-const ENGINE = /^(\S*\/)?(com\.docker\.(backend|virtualization)|dockerd|colima|limactl|gvproxy|vfkit)( |$)|^\S*\/OrbStack\.app\//;
 /** Apps started outside a terminal may not know where these are installed. */
 const PLACES = ':/usr/local/bin:/opt/homebrew/bin';
 
-const runTool = async (tool: string, args: string[]): Promise<string> =>
-  (await promisify(execFile)(tool, args, { maxBuffer: 64_000_000, timeout: 10_000, killSignal: 'SIGKILL', env: { ...process.env, PATH: `${process.env.PATH ?? ''}${PLACES}` } })).stdout;
+/** Runs a system program by full path, or a container tool by name, which gets less time to answer. */
+export const runTool = async (tool: string, args: string[]): Promise<string> => (await promisify(execFile)(tool, args, {
+  maxBuffer: 64_000_000, timeout: tool.startsWith('/') ? 10_000 : 3000, killSignal: 'SIGKILL',
+  // Without a UTF-8 language, accented names come out garbled.
+  env: { ...process.env, LC_ALL: 'en_US.UTF-8', PATH: `${process.env.PATH ?? ''}${PLACES}` },
+})).stdout;
+
+export async function systemProcesses(run = runTool): Promise<string[]> {
+  const [programs, folders] = await Promise.all([
+    run('/bin/ps', ['-axo', 'pid=,ppid=,command=']),
+    // lsof reports an error when it cannot see some programs, but still lists the rest.
+    run('/usr/sbin/lsof', ['-a', '-w', '-d', 'cwd', '-Fpn']).catch(error => (error.killed ? '' : String(error.stdout ?? ''))),
+  ]);
+  const commands = parseProcesses(programs, process.pid, folders);
+  return [...commands, ...await containerFolders(commands, run)];
+}
+
+/** Stands for containers running in folders we could not find out about. */
+export const NO_ANSWER = 'box:?';
+/** The background programs that show each tool should have an answer. */
+const ENGINES = {
+  docker: /^(\S*\/)?(com\.docker\.(backend|virtualization)|dockerd|colima)( |$)|^(\S*\/)?limactl .*colima|^\S*\/OrbStack\.app\/|^\/Applications\/Rancher Desktop\.app\//,
+  podman: /^(\S*\/)?(gvproxy|vfkit|krunkit) .*podman|^\S*\/podman\/\S*(gvproxy|vfkit|krunkit)( |$)/,
+};
 
 /** Folders that running containers use, as "box:/path/". A program inside one cannot be seen from outside. */
 export async function containerFolders(commands: string[], run = runTool): Promise<string[]> {
   const folders = new Set<string>();
-  let answered = false;
-  for (const tool of ['docker', 'podman']) {
-    let ids: string[];
+  const killed = (error: unknown) => (error as { killed?: boolean }).killed;
+  for (const tool of ['docker', 'podman'] as const) {
+    let answered = false;
     try {
-      ids = (await run(tool, ['ps', '-q', '--no-trunc'])).split('\n').filter(Boolean);
-      answered = true;
+      let contexts: string[][] = [[]];
+      if (tool === 'docker') {
+        // Other computers cannot use this disk, so only ask engines on this one.
+        const list = (await run(tool, ['context', 'ls', '--format', '{{.Name}}\t{{.DockerEndpoint}}'])).split('\n').map(line => line.split('\t'));
+        contexts = list.filter(([, place]) => place?.startsWith('unix:')).map(([name]) => ['--context', name!]);
+      }
+      for (const context of contexts) {
+        let ids: string[];
+        try {
+          ids = (await run(tool, [...context, 'ps', '-q', '--no-trunc'])).split('\n').filter(Boolean);
+          answered = true;
+        } catch (error) {
+          if (killed(error)) return [NO_ANSWER];
+          continue; // Not started.
+        }
+        if (!ids.length) continue;
+        const text = await run(tool, [...context, 'inspect', '--format', '{{range .Mounts}}{{println .Source}}{{end}}', ...ids]).catch(() => undefined);
+        if (text === undefined) return [NO_ANSWER];
+        for (const line of text.split('\n').filter(Boolean)) {
+          const folder = line.replace(/^\/host_mnt(?=\/)/, '');
+          for (const place of [folder, await realpath(folder).catch(() => folder)]) folders.add(`box:${place}/`);
+        }
+      }
     } catch (error) {
-      if ((error as { killed?: boolean }).killed) return [UNKNOWN];
-      continue; // Not installed, or not started.
+      if (killed(error)) return [NO_ANSWER]; // Otherwise it is not installed.
     }
-    if (!ids.length) continue;
-    try {
-      const text = await run(tool, ['inspect', '--format', '{{range .Mounts}}{{println .Source}}{{end}}', ...ids]);
-      for (const line of text.split('\n')) if (line) folders.add(`box:${line.replace(/^\/host_mnt(?=\/)/, '')}/`);
-    } catch {
-      return [UNKNOWN];
-    }
+    if (!answered && commands.some(command => ENGINES[tool].test(command))) return [NO_ANSWER];
   }
-  return !answered && commands.some(command => ENGINE.test(command)) ? [UNKNOWN] : [...folders];
+  return [...folders];
 }
 
 const plain = (text: string): string => text.normalize('NFC').toLowerCase();
 
 /** Whether a running container uses this folder, something in it, or a folder around it. */
 export function containerProblem(path: string, commands: string[]): string | undefined {
+  if (commands.includes(NO_ANSWER)) return 'Docker or Podman is running but did not answer; quit it and try again';
   const own = plain(`${path}/`);
   const used = commands.some(command => command.startsWith('box:') && (own.startsWith(plain(command.slice(4))) || plain(command.slice(4)).startsWith(own)));
   return used ? 'a running container uses it' : undefined;

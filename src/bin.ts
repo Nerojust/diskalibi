@@ -6,6 +6,8 @@ import { promisify } from 'node:util';
 import { main } from './cli.ts';
 import { pick } from './picker.ts';
 
+// If the window closes during a cleanup, there is nobody to tell, but the receipt must still be saved.
+for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {});
 const stop = new AbortController();
 // Stays installed, so pressing again cannot kill a removal halfway.
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {

@@ -77,3 +77,13 @@ test('does not enter folders that make macOS ask about contacts or calendars', a
   const { skipped } = await scan({ home });
   assert.deepEqual(skipped.map(skip => skip.path).sort(), places.map(place => join(home, place)).sort());
 });
+
+test('the overview counts a shared file, but removing one copy is worth nothing', async t => {
+  const home = await tempHome(t);
+  const file = await put(join(home, 'a/file'), 3 * MB);
+  await put(join(home, 'b/own'), 10);
+  await link(file, join(home, 'b/copy'));
+  assert.ok((await scan({ home, all: true })).folders[home]!.bytes >= 3 * MB);
+  assert.ok((await measure(join(home, 'b'))).bytes < MB);
+  assert.equal((await measure(file)).bytes, 0);
+});
