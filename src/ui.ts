@@ -4,8 +4,8 @@ import type { Item } from './types.ts';
 export const size = (bytes: number): string =>
   Math.abs(bytes) >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;
 
-/** File names can contain terminal control codes; never print them raw. */
-export const clear = (text: string): string => text.replace(/\p{Cc}|\p{Cf}|\p{Zl}|\p{Zp}/gu, '?');
+/** File names can contain terminal control codes, or letters that look like nothing; never print them raw. */
+export const clear = (text: string): string => text.replace(/\p{Cc}|\p{Cf}|\p{Zl}|\p{Zp}|[\u115f\u1160\u2800\u3164\uffa0]/gu, '?');
 
 export const total = (items: Item[]): number => items.reduce((sum, item) => sum + item.bytes, 0);
 export const count = (items: unknown[]): string => `${items.length} ${items.length === 1 ? 'item' : 'items'}`;

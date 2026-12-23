@@ -5,7 +5,7 @@ import { createInterface } from 'node:readline/promises';
 import { promisify } from 'node:util';
 import { main, nodeProblem } from './cli.ts';
 import { pick } from './picker.ts';
-import { drawsBlocks, plainText } from './ui.ts';
+import { clear, drawsBlocks, plainText } from './ui.ts';
 
 const old = nodeProblem(process.versions.node);
 if (old) {
@@ -56,6 +56,7 @@ const color = process.stdout.isTTY && !process.env.NO_COLOR;
 process.exitCode = await main(process.argv.slice(2), {
   home: homedir(),
   out: line => console.log(plain ? plainText(line) : line),
+  err: line => console.error(plain ? plainText(line) : line),
   ask: interactive ? ask : undefined,
   progress: process.stderr.isTTY ? text => process.stderr.write(`\r\x1b[K${text}`) : undefined,
   openSettings: async () => {
@@ -65,6 +66,6 @@ process.exitCode = await main(process.argv.slice(2), {
   color,
   pick: interactive ? (items, trash, noTrash) => pick(items, { home: homedir(), color, plain, trash, noTrash, signal: stop.signal, stop: () => stop.abort() }) : undefined,
 }).catch((error: Error) => {
-  console.error(`diskalibi stopped: ${error.message.split('\n')[0]}`);
+  console.error(`diskalibi stopped: ${clear(error.message.split('\n')[0]!)}`);
   return 1;
 });

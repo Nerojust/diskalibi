@@ -14,6 +14,8 @@ export type Io = {
   home: string;
   platform?: Platform;
   out: (line: string) => void;
+  /** Where mistakes in how it was called are reported. */
+  err?: (line: string) => void;
   /** Missing when nobody is at the keyboard. */
   ask?: (question: string) => Promise<string>;
   /** Full-screen checklist. Sets `selected` and says where items go; undefined means the person left. */
@@ -72,6 +74,7 @@ export function show(path: string, home: string): string {
 export async function main(argv: string[], given: Io): Promise<number> {
   const { progress } = given;
   const io: Io = { ...given, progress: progress && (text => progress(clear(text))) };
+  const fail = io.err ?? io.out;
   let parsed;
   try {
     parsed = parseArgs({
@@ -79,7 +82,7 @@ export async function main(argv: string[], given: Io): Promise<number> {
       options: { all: { type: 'boolean' }, yes: { type: 'boolean' }, trash: { type: 'boolean' }, rule: { type: 'string', multiple: true }, help: { type: 'boolean', short: 'h' }, version: { type: 'boolean' } },
     });
   } catch (error) {
-    io.out((error as Error).message);
+    fail(clear((error as Error).message));
     return 2;
   }
   const { values, positionals } = parsed;
@@ -91,7 +94,7 @@ export async function main(argv: string[], given: Io): Promise<number> {
   try {
     platform = io.platform ??= thisPlatform();
   } catch (error) {
-    io.out((error as Error).message);
+    fail((error as Error).message);
     return 2;
   }
   const paint = painter(io.color ?? false);
@@ -102,22 +105,22 @@ export async function main(argv: string[], given: Io): Promise<number> {
     return 0;
   }
   if ((io.uid ?? process.getuid?.()) === 0) {
-    io.out('Run diskalibi without sudo. It never needs administrator access.');
+    fail('Run diskalibi without sudo. It never needs administrator access.');
     return 2;
   }
   const [command = 'why', ...extra] = positionals;
   if (!['why', 'clean', 'receipt'].includes(command) || extra.length) {
-    io.out(`Unknown command: ${positionals.join(' ')}\n\n${help(platform)}`);
+    fail(`Unknown command: ${clear(positionals.join(' '))}\n\n${help(platform)}`);
     return 2;
   }
   if (command !== 'clean' && (values.yes || values.rule || values.trash)) {
-    io.out(platform.cleans ? '--yes, --rule and --trash only work with: diskalibi clean' : NOT_READY);
+    fail(platform.cleans ? '--yes, --rule and --trash only work with: diskalibi clean' : NOT_READY);
     return 2;
   }
   if (command === 'receipt') {
     const receipt = await lastReceipt(io.home, platform);
     if (receipt) printReceipt(receipt, io);
-    else io.out(platform.cleans ? 'No cleanup yet. Start with: diskalibi clean' : `No cleanup yet. ${NOT_READY}`);
+    else io.out(platform.cleans ? 'No cleanup yet, or its receipt cannot be read. Start with: diskalibi clean' : `No cleanup yet. ${NOT_READY}`);
     return 0;
   }
   if (command === 'clean' && !platform.cleans) {
@@ -272,7 +275,7 @@ function printReceipt(receipt: Receipt, io: Io): void {
   io.out(paint.bold(`Receipt, ${new Date(receipt.at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}`));
   io.out(paint.green(`  Expected ${size(receipt.expected)}, measured ${size(Math.max(0, receipt.freed))} freed now`));
   if (receipt.inTrash) io.out(`  ${size(receipt.inTrash)} more when you empty the Trash`);
-  for (const note of receipt.notes) io.out(`  ${note}`);
+  for (const note of receipt.notes) io.out(`  ${clear(note)}`);
   for (const { result, path, reason } of receipt.outcomes) {
     if (result === 'failed' || result === 'skipped') io.out(`  ${result === 'failed' ? paint.red('Could not remove') : paint.yellow('Left alone')}: ${show(path, io.home)} (${clear(reason ?? 'unknown reason')})`);
   }
@@ -320,21 +323,23 @@ export async function why(all: boolean, io: Io, look = scan): Promise<number> {
   io.out(platform.cleans ? `\nSee what you can remove: ${paint.bold('diskalibi clean')}` : `\n${NOT_READY}`);
 
   if (!now.complete) return 130;
-  await saveScan(dir, now);
+  // A full disk is exactly when people run this.
+  await saveScan(dir, now).catch(() => io.out('\nThis scan could not be saved, so the next one cannot be compared with it.'));
   return 0;
 }
 
 /** The ten largest folders, naming the deepest one that holds most of each. */
-function biggest(folders: Record<string, { bytes: number }>, root: string): [string, number][] {
+export function biggest(folders: Record<string, { bytes: number }>, root: string): [string, number][] {
   const paths = Object.keys(folders).sort((a, b) => folders[b]!.bytes - folders[a]!.bytes);
   const chosen: [string, number][] = [];
   for (const path of paths) {
     if (chosen.length === 10) break;
+    if (chosen.some(([done]) => inside(path, done))) continue; // First, because it is quick.
     const { bytes } = folders[path]!;
     const depth = path.slice(root.length).split(sep).length - 1;
     const tooBroad = (depth < 2 || isBroad(path, root)) && paths.some(other => other !== path && inside(other, path));
     const heldByChild = paths.some(other => other !== path && inside(other, path) && folders[other]!.bytes >= 0.8 * bytes);
-    if (tooBroad || heldByChild || chosen.some(([done]) => inside(path, done))) continue;
+    if (tooBroad || heldByChild) continue;
     chosen.push([path, bytes]);
   }
   return chosen;

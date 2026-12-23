@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, sep } from 'node:path';
 import type { Folder, Growth, Scan } from './types.ts';
@@ -6,14 +7,21 @@ const DAY = 86_400_000;
 const KEEP = 30;
 const WORTH_REPORTING = 100_000_000;
 
+/** Such as 2026-12-23, by this computer's clock. */
+function localDay(time: number): string {
+  const day = new Date(time);
+  return [day.getFullYear(), day.getMonth() + 1, day.getDate()].map(part => String(part).padStart(2, '0')).join('-');
+}
+
 /** One scan is kept per day, so 30 files cover 30 days however often it runs. */
 export async function saveScan(dir: string, scan: Scan): Promise<void> {
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  const file = join(dir, `${new Date(scan.takenAt).toISOString().slice(0, 10)}.json`);
-  await writeFile(`${file}.tmp`, JSON.stringify(scan), { mode: 0o600 });
-  await rename(`${file}.tmp`, file);
+  const file = join(dir, `${localDay(scan.takenAt)}.json`);
+  const draft = `${file}.${randomUUID()}.tmp`;
+  await writeFile(draft, JSON.stringify(scan), { mode: 0o600 });
+  await rename(draft, file).catch(async error => { await rm(draft, { force: true }); throw error; });
   const names = (await readdir(dir)).filter(name => /^\d{4}-\d\d-\d\d\.json$/.test(name)).sort();
-  await Promise.all(names.slice(0, -KEEP).map(name => rm(join(dir, name))));
+  await Promise.all(names.slice(0, -KEEP).map(name => rm(join(dir, name), { force: true })));
 }
 
 export async function loadScans(dir: string): Promise<Scan[]> {

@@ -1,6 +1,15 @@
+import { join } from 'node:path';
 import type { Rule } from './types.ts';
 
 const cache = 'Downloaded or generated copies that the tool can recreate';
+
+/** The exact command a rule runs, or nothing if it runs none. */
+export const commandFor = (rule: Rule, home: string, caches: string | undefined): string[] | undefined =>
+  rule.action.type === 'command' ? rule.action.argv.map(part => part.replace('<home>', () => home).replace('<caches>', () => caches ?? '')) : undefined;
+
+/** Where a rule's folder is, if this user has one we clean. */
+export const placeFor = (path: string, home: string, caches: string | undefined): string | undefined =>
+  path.startsWith('<caches>/') ? caches && join(caches, path.slice(9)) : join(home, path);
 
 /** Written for this project from each tool's own documentation. No source, no rule. */
 export const RULES: Rule[] = [
@@ -19,7 +28,7 @@ export const RULES: Rule[] = [
     action: { type: 'delete' }, source: 'https://guides.cocoapods.org/terminal/commands.html' },
   // Not `brew cleanup`: that also uninstalls old versions and unused programs.
   { id: 'homebrew', name: 'Homebrew download', path: 'Library/Caches/Homebrew/downloads', items: 'files', why: 'Installer files kept after Homebrew has used them',
-    cost: 'Downloads again if you reinstall', processes: ['brew', 'brew.sh', 'brew.rb'],
+    cost: 'Downloads again if you reinstall, if it is still available', processes: ['brew', 'brew.sh', 'brew.rb'],
     action: { type: 'delete' }, source: 'https://docs.brew.sh/Manpage' },
   { id: 'xcode-derived', name: 'Xcode build data', path: 'Library/Developer/Xcode/DerivedData', items: 'children', why: 'Build results and indexes Xcode recreates',
     cost: 'The next Xcode build is slower', processes: ['Xcode', 'xcodebuild'],

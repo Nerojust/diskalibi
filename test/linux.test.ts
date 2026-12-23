@@ -278,7 +278,8 @@ test('explains why less space came back, and that Windows keeps it', async () =>
 });
 
 test('real Linux: the Trash takes a folder and can give it back', onLinux, async t => {
-  if (!await linux.hasTrash!()) return t.skip('no gio here');
+  // This one uses the real Trash, so only on a computer made for testing.
+  if (!process.env.CI || !await linux.hasTrash!()) return t.skip('only in automatic tests, with gio');
   const path = join(homedir(), `diskalibi-test-${process.pid} -odd name`);
   await put(join(path, 'a'), 10);
   await linux.trash!(path);

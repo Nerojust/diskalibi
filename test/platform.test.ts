@@ -27,7 +27,7 @@ test('folders of one system never appear in the other', () => {
   assert.doesNotMatch(places(mac), /\.config|\.cache|\.local|snap/);
 });
 
-test('the Mac protects and cleans exactly what 0.1.2 did', () => {
+test('the Mac protects and cleans exactly the expected places', () => {
   assert.deepEqual(mac.rules.map(rule => rule.id), ['gradle', 'npm', 'yarn', 'cocoapods', 'homebrew', 'xcode-derived', 'xcode-devices', 'xcode-archives', 'chrome']);
   assert.deepEqual(mac.personal, ['Desktop', 'Documents', 'Downloads', 'Movies', 'Music']);
   assert.deepEqual([...mac.never].sort(), [
@@ -37,5 +37,4 @@ test('the Mac protects and cleans exactly what 0.1.2 did', () => {
   ]);
   assert.deepEqual([mac.caches('/h'), mac.dataDir('/h')], ['/h/Library/Caches', '/h/Library/Application Support/diskalibi']);
   assert.deepEqual([...mac.installers], ['.dmg', '.pkg', '.iso', '.xip', '.ipsw']);
-  assert.deepEqual([...mac.realData], ['JetBrains', 'pypoetry']);
 });

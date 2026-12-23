@@ -1,7 +1,7 @@
 {
   "name": "diskalibi",
   "version": "0.3.0-next.1",
-  "description": "Explains what filled your disk, removes what you choose, and proves what was freed. Mac and Linux; on Windows, the report only.",
+  "description": "Explains what filled your disk, removes what you choose, and measures what was freed. Mac and Linux; on Windows, the report only.",
   "license": "Apache-2.0",
   "author": "Nerojust",
   "type": "module",
@@ -26,7 +26,7 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsc",
+    "build": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && tsc",
     "typecheck": "tsc --noEmit",
     "test": "node --test \"test/*.test.ts\"",
     "prepack": "npm run build",

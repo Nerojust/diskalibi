@@ -6,7 +6,7 @@ test('finds every kind of build folder, and only beside its project file', async
   const home = await tempHome(t);
   const projects: Record<string, string[]> = {
     'js/node_modules': ['package.json', 'bun.lock'], 'rs/target': ['Cargo.toml', 'Cargo.lock', 'target/CACHEDIR.TAG'], 'ios/Pods': ['Podfile', 'Podfile.lock'],
-    'and/build': ['build.gradle.kts'], 'web/.next': ['package.json'], 'dart/.dart_tool': ['pubspec.yaml', 'pubspec.lock'],
+    'and/build': ['build.gradle.kts'], 'web/.next': ['package.json', '.next/BUILD_ID'], 'dart/.dart_tool': ['pubspec.yaml', 'pubspec.lock'],
   };
   for (const [folder, files] of Object.entries(projects)) {
     await put(join(home, folder, 'file'), 10);

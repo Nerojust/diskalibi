@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { lstat, mkdir, mkdtemp, readdir, realpath, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -49,7 +50,7 @@ export const onMac = process.platform === 'darwin';
 export const macOnly = { skip: !onMac };
 export const onLinux = { skip: process.platform !== 'linux' };
 /** The Mac's rules, usable on any system. Checks that need Mac tools have their own tests. */
-const MAC: Platform = onMac ? mac : { ...mac, mounts: async () => [], running: async () => [], lockProblem: async () => undefined };
+export const MAC: Platform = onMac ? mac : { ...mac, mounts: async () => [], running: async () => [], lockProblem: async () => undefined };
 
 export const check: typeof guard.check = (path, options) => guard.check(path, { platform: MAC, ...options });
 export const scan: typeof scanning.scan = options => scanning.scan({ platform: MAC, ...options });
@@ -58,3 +59,10 @@ export const plan: typeof planning.plan = options => planning.plan({ platform: M
 export const execute: typeof executing.execute = (items, options) => executing.execute(items, { platform: MAC, ...options });
 export const lastReceipt: typeof executing.lastReceipt = (home, platform = MAC) => executing.lastReceipt(home, platform);
 export const main: typeof cli.main = (argv, io) => cli.main(argv, { platform: MAC, ...io });
+
+/** Makes everything in this folder belong to a git project that ignores it, as build output usually is. */
+export async function inGit(folder: string): Promise<void> {
+  await mkdir(folder, { recursive: true });
+  execFileSync('git', ['init', '-q', folder]);
+  await writeFile(join(folder, '.gitignore'), '*\n');
+}

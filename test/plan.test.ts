@@ -6,7 +6,7 @@ import { type PlanOptions } from '../src/plan.ts';
 import { parseProcesses } from '../src/processes.ts';
 import { KINDS } from '../src/projects.ts';
 import { RULES } from '../src/rules.ts';
-import { age, cleaningTest as test, macOnly, MB, NOW, plan, put, tempHome } from './helpers.ts';
+import { age, cleaningTest as test, inGit, macOnly, MB, NOW, plan, put, tempHome } from './helpers.ts';
 
 const make = (home: string, extra: Partial<PlanOptions> = {}) =>
   plan({ home, now: NOW, viaNpx: false, running: async () => [], hasTool: async () => true, installedIds: async () => [], ...extra });
@@ -222,6 +222,7 @@ const gradle = async (home: string, project: string, file: string) => {
 
 test('finished apps and crash-report files make a build folder need a decision', async t => {
   const home = await tempHome(t);
+  await inGit(home);
   const files = ['outputs/bundle/release/app.aab', 'outputs/apk/prod/app-prod.apk', 'outputs/mapping/release/mapping.txt', 'outputs/aar/lib-release.aar',
     'compose/binaries/main-release/dmg/App.dmg', 'libs/tool.jar', 'distributions/tool.zip'];
   for (const [index, file] of files.entries()) await gradle(home, `p${index}`, file);
@@ -320,6 +321,7 @@ test('CocoaPods deletes the folder shown; there is no pnpm rule', async t => {
 
 test('"debug" in an app\'s name does not make its release disposable', async t => {
   const home = await tempHome(t);
+  await inGit(home);
   await gradle(home, 'a', 'outputs/apk/release/debugger-release.apk');
   await gradle(home, 'b', 'outputs/apk/prod/debug-tool.apk');
   await gradle(home, 'c', 'outputs/apk/demoDebug/x.apk');
@@ -329,6 +331,7 @@ test('"debug" in an app\'s name does not make its release disposable', async t =
 
 test('keys, databases and documents make a build folder need a decision, even in debug', async t => {
   const home = await tempHome(t);
+  await inGit(home);
   const rust = ['target/deploy/prog-keypair.json', 'target/debug/app.sqlite', 'target/notes.md', 'target/release/mytool'];
   for (const [index, file] of rust.entries()) {
     await put(join(home, `r${index}`, file), 2 * MB);
@@ -337,7 +340,7 @@ test('keys, databases and documents make a build folder need a decision, even in
   for (const [index, file] of ['outputs/release.jks', 'docs/thesis.docx', 'intermediates/debug/.env'].entries()) await gradle(home, `g${index}`, file);
   for (const [index, file] of ['standalone/prod.db', 'standalone/.env.local'].entries()) {
     await put(join(home, `n${index}/.next`, file), 2 * MB);
-    await put(join(home, `n${index}/package.json`), 10);
+    for (const name of ['.next/BUILD_ID', 'package.json']) await put(join(home, `n${index}`, name), 10);
   }
   const { items } = await make(home);
   assert.equal(items.length, 9);
@@ -349,11 +352,13 @@ test('keys, databases and documents make a build folder need a decision, even in
 
 test('ordinary build output counts as rebuildable', async t => {
   const home = await tempHome(t);
+  await inGit(home);
   await gradle(home, 'app', 'intermediates/signing/debug.keystore');
   for (const file of ['debug/app', 'debug/deps/libx.rlib', 'release/deps/libx.rlib', 'aarch64-apple-darwin/debug/app', '.rustc_info.json']) await put(join(home, 'rs/target', file), MB);
   for (const file of ['Cargo.toml', 'Cargo.lock']) await put(join(home, 'rs', file), 10);
   await put(join(home, 'js/node_modules/psl/.env'), 2 * MB);
-  for (const file of ['package.json', 'yarn.lock']) await put(join(home, 'js', file), 10);
+  await put(join(home, 'js/package.json'), 10);
+  await writeFile(join(home, 'js/yarn.lock'), 'psl@1:');
   const { items } = await make(home);
   assert.deepEqual(items.map(item => !item.review), [true, true, true]);
 });
@@ -403,7 +408,8 @@ test('nothing starts selected', async t => {
 
 const nodeProject = async (home: string, project: string, ...files: string[]) => {
   for (const file of files) await put(join(home, project, 'node_modules', file), 2 * MB);
-  for (const file of ['package.json', 'yarn.lock']) await put(join(home, project, file), 10);
+  await put(join(home, project, 'package.json'), 10);
+  await writeFile(join(home, project, 'yarn.lock'), 'psl@1: "@scope/lib@1":');
 };
 
 test('private files placed in node_modules or Pods outside a package need a decision', async t => {
@@ -421,6 +427,7 @@ test('private files placed in node_modules or Pods outside a package need a deci
 
 test('example files that packages and package managers ship are not flagged', async t => {
   const home = await tempHome(t);
+  await inGit(home);
   await nodeProject(home, 'app', 'psl/.env', '@scope/lib/test/key.pem', '.pnpm/x@1/node_modules/x/a.pem', '.cache/tool/cache.db', '.bin/tool');
   const { items } = await make(home);
   assert.deepEqual(items.map(item => item.review), [false]);
@@ -428,8 +435,9 @@ test('example files that packages and package managers ship are not flagged', as
 
 test('finished apps in Next.js and Dart build folders need a decision', async t => {
   const home = await tempHome(t);
+  await inGit(home);
   await put(join(home, 'a/.next/standalone/App.dmg'), 2 * MB);
-  await put(join(home, 'a/package.json'), 10);
+  for (const name of ['.next/BUILD_ID', 'package.json']) await put(join(home, 'a', name), 10);
   await put(join(home, 'b/.dart_tool/out/app.apk'), 2 * MB);
   for (const name of ['pubspec.yaml', 'pubspec.lock']) await put(join(home, 'b', name), 10);
   assert.deepEqual((await make(home)).items.map(item => item.review), [true, true]);
@@ -450,6 +458,7 @@ test('more kinds of private file and finished program need a decision', async t 
 
 test('SQL and zip files that builds copy or make are not flagged', async t => {
   const home = await tempHome(t);
+  await inGit(home);
   await gradle(home, 'a', 'resources/main/db/migration/V1.sql');
   await gradle(home, 'b', 'intermediates/assets/x.zip');
   assert.deepEqual((await make(home)).items.map(item => item.review), [false, false]);

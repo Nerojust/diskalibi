@@ -205,7 +205,7 @@ cleaningTest('asks before searching personal folders, and searches them only on 
   assert.match(questions[0]!, /Desktop, Documents, Downloads.*macOS may ask/s);
   assert.doesNotMatch(no.text, /node_modules/);
   const yes = await run(home, ['clean'], { overrides: quiet, ask: ask(['y', 'n']) });
-  assert.match(yes.text, /node_modules: app/);
+  assert.match(yes.text, /node_modules: Documents\/app/);
   assert.equal(await exists(modules), true);
 });
 

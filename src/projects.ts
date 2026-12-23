@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { access } from 'node:fs/promises';
+import { access, lstat, readdir, readFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -10,14 +10,14 @@ const LOCKFILES = ['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnp
 /** Folders a project can rebuild, recognised by the files next to them. */
 export const KINDS: Kind[] = [
   { id: 'node-modules', name: 'node_modules', folder: 'node_modules', beside: [['package.json'], LOCKFILES],
-    cost: 'Run your package manager\'s install to get it back; any edits you made inside are lost', source: 'https://docs.npmjs.com/cli/v11/configuring-npm/folders' },
+    cost: 'Run your package manager\'s install to get it back, if its packages are still available; any edits you made inside are lost', source: 'https://docs.npmjs.com/cli/v11/configuring-npm/folders' },
   { id: 'rust-target', name: 'Rust build', folder: 'target', beside: [['Cargo.toml'], ['Cargo.lock']], inside: ['CACHEDIR.TAG', '.rustc_info.json'],
     cost: 'The next cargo build starts from scratch', source: 'https://doc.rust-lang.org/cargo/reference/build-cache.html' },
   { id: 'pods', name: 'CocoaPods', folder: 'Pods', beside: [['Podfile'], ['Podfile.lock']],
-    cost: 'Run pod install to get it back; any edits you made inside are lost', source: 'https://guides.cocoapods.org/using/using-cocoapods.html' },
+    cost: 'Run pod install to get it back, if its pods are still available; any edits you made inside are lost', source: 'https://guides.cocoapods.org/using/using-cocoapods.html' },
   { id: 'gradle-build', name: 'Gradle build', folder: 'build', beside: [['build.gradle', 'build.gradle.kts']],
     cost: 'The next Gradle build starts from scratch; any debug APK there goes too', source: 'https://docs.gradle.org/current/userguide/directory_layout.html' },
-  { id: 'next-build', name: 'Next.js build', folder: '.next', beside: [['package.json']],
+  { id: 'next-build', name: 'Next.js build', folder: '.next', beside: [['package.json']], inside: ['BUILD_ID', 'build-manifest.json', 'cache', 'server', 'static', 'trace', 'dev'],
     cost: 'Run next build to get it back', source: 'https://nextjs.org/docs/app/api-reference/config/next-config-js/distDir' },
   { id: 'dart-tool', name: 'Dart build', folder: '.dart_tool', beside: [['pubspec.yaml'], ['pubspec.lock']],
     cost: 'Run pub get to get it back', source: 'https://dart.dev/tools/pub/private-files' },
@@ -71,6 +71,7 @@ export function inspector(root: string, kindId?: string) {
     if (!kindId) return;
     const parts = inside.split(sep);
     if (kindId === 'xcode-derived') {
+      if (name.endsWith('.xcresult')) decide ??= `past test results (${name})`;
       if (parts.includes('Products') && FINISHED.test(name) && !isDebug(inside)) decide ??= `a finished app (${name})`;
       return;
     }
@@ -79,13 +80,14 @@ export function inspector(root: string, kindId?: string) {
     if (kindId === 'node-modules' || kindId === 'pods') {
       // Packages ship example keys and settings, so only look outside them.
       const loose = parts.length === 1 || (kindId === 'node-modules' && parts[0]!.startsWith('.') && !MANAGED.has(parts[0]!));
+      if (kindId === 'node-modules' && loose && !isFolder && !name.startsWith('.')) strange ??= `${name}, which no package put there`;
       if (loose && (PRIVATE_FILE.test(name) || EXPORT.test(name) || FINISHED.test(name))) secret ??= `a file that no package put there (${name})`;
       return;
     }
     const native = kindId === 'gradle-build' || kindId === 'rust-target';
     const exported = native && EXPORT.test(name) && !parts.some(part => BUILT.has(part));
     if ((PRIVATE_FILE.test(name) || exported) && name !== 'debug.keystore') secret ??= `keys or data (${name})`;
-    const known = kindId === 'gradle-build' ? GRADLE_MAKES.has(name) : kindId !== 'rust-target' || RUST_MAKES.has(name) || PLATFORM.test(name);
+    const known = kindId === 'gradle-build' ? GRADLE_MAKES.has(name)  : kindId !== 'rust-target' ? isFolder || !/\.(txt|md)$/i.test(name) : RUST_MAKES.has(name) || PLATFORM.test(name);
     if (parts.length === 1 && !known) strange ??= `${name}, which the build may not have made`;
     if (isDebug(inside)) return;
     const program = kindId === 'rust-target' && !isFolder && /(^|\/)release\/(examples\/)?[^/]+$/.test(inside) && /^[^.]+(\.(dylib|so|wasm))?$/.test(name);
@@ -94,19 +96,45 @@ export function inspector(root: string, kindId?: string) {
   return { visit, result: () => ({ keep, decide: secret ?? strange ?? decide }) };
 }
 
-/** Asks git about a build folder. Returns why it must stay, if it must. */
-export async function gitProblem(path: string): Promise<string | undefined> {
-  let root = dirname(path);
-  while (!(await exists(join(root, '.git')))) {
-    if (root === dirname(root)) return undefined;
-    root = dirname(root);
+/** Packages in node_modules that no lockfile beside it mentions: perhaps someone's own work. */
+export async function unknownPackage(path: string): Promise<string | undefined> {
+  const locks = await Promise.all(LOCKFILES.map(name => readFile(join(dirname(path), name), 'latin1').catch(() => '')));
+  const folders = async (dir: string) => (await readdir(dir, { withFileTypes: true })).filter(entry => entry.isDirectory() && !entry.name.startsWith('.')).map(entry => entry.name);
+  for (const name of await folders(path)) {
+    const packages = name.startsWith('@') ? (await folders(join(path, name))).map(inner => `${name}/${inner}`) : [name];
+    const unknown = packages.find(one => !locks.some(text => text.includes(one)));
+    if (unknown) return unknown;
   }
+  return undefined;
+}
+
+/** Like `exists`, but anything other than a clear no counts as yes. */
+const maybeExists = (path: string): Promise<boolean> => lstat(path).then(() => true, error => error.code !== 'ENOENT' && error.code !== 'ENOTDIR');
+
+/** The kind of version control a folder is in, from the nearest folder that has any. */
+export async function versionControl(path: string): Promise<string | undefined> {
+  for (let root = dirname(path); ; root = dirname(root)) {
+    // Git first: jj often sits beside it.
+    for (const name of VERSION_CONTROL) if (await maybeExists(join(root, name))) return name;
+    if (root === dirname(root)) return undefined;
+  }
+}
+
+/** Asks git about a build folder. Returns why it must stay, if it must. */
+export async function gitProblem(path: string, limit = 10_000): Promise<string | undefined> {
+  const kind = await versionControl(path);
+  if (!kind) return undefined;
+  if (kind !== '.git') return `its project uses version control that diskalibi cannot ask (${kind})`;
   // Settings such as GIT_DIR would point git at a different project.
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
+  const env = {
+    ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_'))),
+    // Never download missing pieces: a project's own settings choose the program that does it. The second is for older git.
+    GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '',
+  };
   const ask = async (...flags: string[]) => (await promisify(execFile)('git', [
     // fsmonitor is off because a repository's own settings could make it run a program.
     '-c', 'core.fsmonitor=false', '-C', dirname(path), 'ls-files', '-z', ...flags, '--', `:(icase)${basename(path)}`,
-  ], { env, maxBuffer: 64_000_000 })).stdout;
+  ], { env, maxBuffer: 64_000_000, timeout: limit, killSignal: 'SIGKILL' })).stdout;
   try {
     if (await ask('--cached')) return 'it contains files tracked by git';
     if (await ask('--others', '--exclude-standard', '--directory')) return 'it contains files git is not ignoring';

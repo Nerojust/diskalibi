@@ -9,7 +9,7 @@ diskalibi questions the files on your Mac or Linux computer, shows you the likel
 <sub>Example data. Your own mess may vary.</sub>
 
 ## Get it
-You need macOS 15 or newer, Linux or Windows, and Node 22.18 or newer. Many Linux systems come with an older Node: check with `node --version`, and get a newer one from [nodejs.org](https://nodejs.org) or a tool such as nvm.
+You need macOS 15 or newer, Linux or Windows, and Node 22.18 or newer (on Windows with Node 23 or 24, 24.2 or newer). Many Linux systems come with an older Node: check with `node --version`, and get a newer one from [nodejs.org](https://nodejs.org) or a tool such as nvm.
 ```
 npm install -g diskalibi
 ```
@@ -37,13 +37,13 @@ On a Mac or Linux, don't use `sudo` to run it. It refuses, because as administra
 | `enter` | Continue to the final question |
 | `q` | Leave. Nothing happens, no hard feelings |
 
-**3. `diskalibi receipt`: the proof.** Shows what the last cleanup really freed.
+**3. `diskalibi receipt`: the proof.** Shows how much free space the last cleanup gained. It measures the whole disk, so other programs can nudge the number.
 
 ![The final question, then a receipt](https://raw.githubusercontent.com/Nerojust/diskalibi/main/docs/images/receipt.png)
 
 ## The usual suspects
-- **Can be rebuilt:** `node_modules` (of course), other build folders, and caches from Gradle, npm, Yarn, CocoaPods, Homebrew, Xcode and Chrome.
-- **Needs your decision:** old installers, big files you haven't touched in 90 days, unused app caches, Xcode archives and device files, and leftovers from apps you removed. `a` never picks these, so you choose them one by one.
+- **Can be rebuilt:** `node_modules` (of course), other build folders in git projects, and caches from Gradle, npm, Yarn, CocoaPods, Homebrew, Xcode and Chrome.
+- **Needs your decision:** build folders of projects that aren't in git, old installers and disk images, big files you haven't touched in 90 days, unused app caches, Xcode archives and device files, and leftovers from apps you removed. `a` never picks these, so you choose them one by one.
 
 ## What works where
 | | Mac | Linux | Windows |
@@ -69,15 +69,29 @@ It tries very hard not to.
 - **Nothing is picked for you**, and nothing goes until you say yes.
 - **Deleting is permanent.** Not sure? Press `t` and use the Trash. The space comes back when you empty it.
 - **Anything changed in the last 14 days is left alone.** So are caches whose tool is running, and folders that running Docker or Podman containers use. If Docker or Podman is running but doesn't answer, everything is left alone.
-- **All or nothing.** If part of a folder is locked, the whole folder is left alone instead of being half deleted.
-- **Build folders get searched first.** If git tracks something inside, or doesn't ignore it, the folder is left alone. Gradle, Rust, Next.js and Dart folders are also checked for common kinds of key, database, document and finished app. If one turns up, you're asked to decide.
-- **`node_modules` and `Pods` get a lighter check:** only for such files lying outside a package. Xcode build data is checked only for finished apps. The check goes by file name, so it can miss things. Don't store anything precious in a build folder.
+- **It looks twice.** Just before deleting, it moves the item aside, checks that it's the same one and that nothing inside changed, and puts it back if anything did.
+- **No half jobs, as far as it can tell.** If part of a folder is locked, the whole folder is left alone. Only a disk error or power cut can stop it halfway. Then look for a hidden folder beside the original, starting with `.diskalibi-removing-`.
+- **Build folders get searched first.** If git tracks something inside, or doesn't ignore it, the folder is left alone. So are projects that use Mercurial, Subversion or Jujutsu without git. With no version control at all, nothing proves a folder can be rebuilt, so you decide. Gradle, Rust, Next.js and Dart folders are also checked for common kinds of key, database, document and finished app. If one turns up, you're asked to decide.
+- **`node_modules` and `Pods` get a lighter check:** only for such files lying outside a package, and for packages your lockfile doesn't mention. Xcode build data is checked only for finished apps and test results. The check goes by file name, so it can miss things. Don't store anything precious in a build folder.
 - **Photos, Mail, Messages, passwords and the cloud folders it recognises** (Dropbox, OneDrive, Google Drive and others) are off limits.
 - **It asks before searching** your personal folders, such as Documents and Downloads, whatever language they're in. It never asks for your password.
 - **It sends nothing from your computer.** What happens on your disk stays on your disk.
 
+## What it remembers
+It keeps notes on your own computer, in a folder only your account can read: folder names and sizes from up to 30 daily scans, the last receipt, and a list of what it removed. Delete the folder whenever you like.
+
+| | Folder |
+|---|---|
+| Mac | `~/Library/Application Support/diskalibi` |
+| Linux | `~/.local/share/diskalibi` |
+| Windows | `%LOCALAPPDATA%\diskalibi` |
+
 ## The small print, in normal-sized print
 - **Edits you made inside `node_modules` or `Pods` are lost.** It can't spot them. (We've all done it.)
+- **Private or withdrawn packages** may not download again. If you're not sure, use the Trash.
+- **Leftovers can be wrong.** Your Mac can't see apps on a disk that isn't connected, so check that the app is really gone.
+- **Files open in an app aren't noticed**, apart from the tools and projects it knows. Close what you're cleaning up after.
+- **Screen readers:** the checklist redraws the whole screen on every key, so it may read badly. Scripts, below, work without it.
 - **It doesn't recognise every sync app.** An unknown one looks like an ordinary folder.
 - **iCloud:** if it syncs your Desktop and Documents, removing something there removes it from your other devices too.
 - **Containers in other tools**, such as Lima on its own, aren't seen. Neither are folders attached through a named Docker volume.
@@ -103,7 +117,7 @@ diskalibi clean --yes --rule gradle --rule xcode-derived
 ```
 `--yes` skips the questions, so you must name what to clean. It never includes items that need your decision. Add `--all` to include Desktop, Documents and the rest, or `--trash` to use the Trash. `diskalibi --help` lists every rule.
 
-Exit codes: `0` finished, `1` something went wrong or couldn't be removed, `2` nothing done, `130` stopped. Items left alone at the last moment, because something changed, still count as `0`. The receipt names them.
+Exit codes: `0` finished (also when there was nothing to do, or you said no), `1` something went wrong or couldn't be removed, `2` it couldn't do what you asked, `130` stopped. Mistakes in the command go to the error output. Items left alone at the last moment, because something changed, still count as `0`. The receipt names them.
 
 ## For your own code
 ```ts
@@ -113,7 +127,7 @@ const { items } = await plan({ home: homedir() });
 const chosen = items.filter(item => item.ruleId === 'gradle' && !item.review).map(item => ({ ...item, selected: true }));
 const receipt = await execute(chosen, { home: homedir() });
 ```
-This really deletes things, without asking. Only give `execute` items that came from `plan`. On Windows, `plan` finds nothing and `execute` refuses. `scan`, `saveScan`, `loadScans` and `compare` work on all three systems.
+This really deletes things, without asking. Only give `execute` items that came from `plan`; it skips any that are incomplete or have a changed command. On Windows, `plan` finds nothing and `execute` skips everything. `scan`, `saveScan`, `loadScans` and `compare` work on all three systems.
 
 ## Something wrong?
 Open an [issue](https://github.com/Nerojust/diskalibi/issues) and include what `diskalibi --version` says. For a security problem, see [SECURITY.md](https://github.com/Nerojust/diskalibi/blob/main/SECURITY.md) instead.

@@ -3,9 +3,10 @@ import { execFileSync } from 'node:child_process';
 import { access, chmod, link, lstat, mkdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { type Tools } from '../src/execute.ts';
+import type { Platform } from '../src/platform.ts';
 import { measure, projectAge } from '../src/scan.ts';
 import type { Action, Item } from '../src/types.ts';
-import { cleaningTest as test, execute, lastReceipt, macOnly, MB, put, tempHome } from './helpers.ts';
+import { cleaningTest as test, execute, lastReceipt, MAC, macOnly, MB, put, tempHome } from './helpers.ts';
 
 const exists = (path: string) => access(path).then(() => true, () => false);
 
@@ -69,11 +70,14 @@ test('trashed space is not counted as freed', async t => {
   assert.equal(receipt.expected, 0);
 });
 
+/** The Mac, with one extra rule whose command these tests may run. */
+const withCommand = (argv = ['tool', 'clean']): Platform => ({ ...MAC, rules: [{ id: 'r', name: 'n', path: 'a/x', items: 'whole', why: '', cost: '', processes: [], action: { type: 'command', argv }, source: '' }] });
+
 test('a command counts only what it really removed', async t => {
   const home = await tempHome(t);
   await put(join(home, 'a/x/keep'), 3 * MB);
   const one = await item(join(home, 'a/x'), 'command');
-  const receipt = await execute([one], { home, settleMs: 0, tools: tools([0], { run: () => rm(join(one.path, 'file')) }) });
+  const receipt = await execute([one], { home, platform: withCommand(), settleMs: 0, tools: tools([0], { run: () => rm(join(one.path, 'file')) }) });
   assert.equal(receipt.outcomes[0]!.result, 'removed');
   assert.ok(receipt.expected >= 2 * MB && receipt.expected < 3 * MB);
 });
@@ -157,9 +161,10 @@ test('a stopped cleanup does not wait long for free space', async t => {
 test('commands see the home folder they were given', async t => {
   const home = await tempHome(t);
   const one = await item(join(home, 'a/x'), 'command');
-  one.action = { type: 'command', argv: ['/bin/sh', '-c', 'rm "$HOME/a/x/file"'] };
+  const argv = ['/bin/sh', '-c', 'rm "$HOME/a/x/file"'];
+  one.action = { type: 'command', argv };
   const { run: _, ...rest } = tools();
-  const receipt = await execute([one], { home, settleMs: 0, tools: rest });
+  const receipt = await execute([one], { home, platform: withCommand(argv), settleMs: 0, tools: rest });
   assert.equal(receipt.outcomes[0]!.result, 'removed');
   assert.equal(await exists(join(one.path, 'file')), false);
 });
@@ -300,7 +305,7 @@ test('a removal that fails partway counts what is gone', async t => {
   const one = await item(join(home, 'a/x'), 'command');
   await put(join(one.path, 'other'), 3 * MB);
   one.newest = Infinity;
-  const receipt = await execute([one], { home, settleMs: 0, tools: tools([0, 3 * MB], { run: async () => { await rm(join(one.path, 'other')); throw new Error('stopped'); } }) });
+  const receipt = await execute([one], { home, platform: withCommand(), settleMs: 0, tools: tools([0, 3 * MB], { run: async () => { await rm(join(one.path, 'other')); throw new Error('stopped'); } }) });
   assert.equal(receipt.outcomes[0]!.result, 'failed');
   assert.ok(Math.abs(receipt.outcomes[0]!.bytes - 3 * MB) < MB / 2);
 });

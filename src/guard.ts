@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { access, constants, lstat, readdir, realpath } from 'node:fs/promises';
+import { userInfo } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { inside } from './history.ts';
@@ -20,6 +21,8 @@ export type CheckOptions = {
   mounts?: () => Promise<string[]>;
   /** The user's number; 0 is the administrator. */
   uid?: number;
+  /** The home folder this account really has, whatever HOME says. */
+  account?: string;
 };
 
 /** Removing something here would remove it from other devices, and perhaps other people. */
@@ -40,7 +43,7 @@ async function isSynced(real: string, home: string): Promise<boolean> {
 }
 
 /** Libraries and virtual disks: files or folders holding things nobody can rebuild. */
-const LIBRARY = /\.(photoslibrary|photolibrary|aplibrary|musiclibrary|tvlibrary|imovielibrary|fcpbundle|logicx|band|sparsebundle|sparseimage|lrdata|cocatalog|scriv|screenflow|dtbase2|pvm|vmwarevm|utm|vdi|vmdk|vhdx?|qcow2|hdd)$/i;
+const LIBRARY = /\.(photoslibrary|photolibrary|aplibrary|musiclibrary|tvlibrary|imovielibrary|fcpbundle|logicx|band|sparsebundle|sparseimage|lrdata|cocatalog|scriv|screenflow|dtbase2|pvm|vbvm|vmwarevm|utm|vdi|vmdk|vhdx?|qcow2|hdd)$/i;
 
 /** Folders that Finder shows as one document or app. Removing a piece breaks the whole. */
 const PACKAGE = /\.(app|appimage|xcarchive|bundle|framework|rtfd|pages|numbers|key)$/i;
@@ -63,7 +66,7 @@ const MAC_PINS = ['-flags', '+uchg,schg,uappnd,sappnd'];
 export async function lockProblem(path: string, user = process.getuid!(), pins = MAC_PINS): Promise<string | undefined> {
   try {
     await access(dirname(path), constants.W_OK | constants.X_OK);
-    const find = async (...args: string[]) => (await promisify(execFile)(pins.length ? '/usr/bin/find' : 'find', args)).stdout;
+    const find = async (...args: string[]) => (await promisify(execFile)(pins.length ? '/usr/bin/find' : 'find', args, { timeout: 60_000, killSignal: 'SIGKILL' })).stdout;
     // ponytail: Linux's own lock (chattr +i) is not detected; lsattr could, if anyone meets it.
     const signs = pins.length ? [...pins, '-o', '-acl'] : ['!', '-user', String(user)];
     const found = (pins.length && await find(dirname(path), '-maxdepth', '0', ...pins, '-print')) || await find(path,
@@ -84,10 +87,14 @@ export async function check(path: string, options: CheckOptions): Promise<Verdic
   }
 }
 
+function accountHome(): string | undefined {
+  try { return userInfo().homedir; } catch { return undefined; } // Some containers have no account.
+}
+
 const no = (reason: string): Verdict => ({ ok: false, reason });
 
 async function decide(path: string, options: CheckOptions): Promise<Verdict> {
-  const { platform = thisPlatform(), expect, deviceOf = deviceOfPath, mounts = platform.mounts, uid = process.getuid?.() } = options;
+  const { platform = thisPlatform(), expect, deviceOf = deviceOfPath, mounts = platform.mounts, uid = process.getuid?.(), account = accountHome() } = options;
   if (!platform.cleans) return no('cleaning is not ready on Windows yet');
   if (uid === 0) return no('diskalibi does not remove anything as administrator');
   const info = await lstat(path);
@@ -106,6 +113,8 @@ async function decide(path: string, options: CheckOptions): Promise<Verdict> {
     const blocked = join(home, name);
     if (has(real, blocked) || has(blocked, real)) return no('it holds personal data');
   }
+  const own = account && await realpath(account).catch(() => undefined);
+  if (own && home !== own && has(own, home)) return no('the home folder it was given contains your real one');
   const problem = await platform.homeProblem?.(home);
   if (problem) return no(problem);
   const personalNames = await personalFolders(platform, home);

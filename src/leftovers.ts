@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
-const APP_ID = /^[a-z]{2,}(\.[a-z0-9_-]+){2,}$/i;
+const LIMIT = { timeout: 10_000, killSignal: 'SIGKILL' } as const;
+export const APP_ID = /^[a-z]{2,}(\.[a-z0-9_-]+){2,}$/i;
 
 /** The first two parts of an app ID name its maker: com.acme.film -> com.acme */
 const maker = (id: string): string => id.toLowerCase().split('.').slice(0, 2).join('.');
@@ -15,17 +16,17 @@ export const spotlightWorks = (found: Set<string>, listed: string[]): boolean =>
   found.size > 0 && listed.filter(app => found.has(app)).length * 2 > listed.length;
 
 async function systemApps(): Promise<string[]> {
-  const { stdout } = await run('/usr/bin/mdfind', ["kMDItemContentType == 'com.apple.application-bundle'"], { maxBuffer: 64_000_000 });
+  const { stdout } = await run('/usr/bin/mdfind', ["kMDItemContentType == 'com.apple.application-bundle'"], { maxBuffer: 64_000_000, ...LIMIT });
   const apps = new Set(stdout.split('\n').filter(Boolean));
   const listed = (await Promise.all(['/Applications', join(homedir(), 'Applications')].map(async dir =>
     (await readdir(dir).catch(() => [])).filter(name => name.endsWith('.app')).map(name => join(dir, name))))).flat();
   if (!spotlightWorks(apps, listed)) return [];
   for (const app of listed) apps.add(app);
   return readIds([...apps], listed, async app => {
-    const plist = await run('/usr/bin/plutil', ['-extract', 'CFBundleIdentifier', 'raw', '-o', '-', join(app, 'Contents/Info.plist')]).then(result => result.stdout.trim(), () => '');
+    const plist = await run('/usr/bin/plutil', ['-extract', 'CFBundleIdentifier', 'raw', '-o', '-', join(app, 'Contents/Info.plist')], LIMIT).then(result => result.stdout.trim(), () => '');
     if (plist) return plist;
     // iPhone apps on a Mac keep their details elsewhere, but Spotlight knows them.
-    const known = await run('/usr/bin/mdls', ['-name', 'kMDItemCFBundleIdentifier', '-raw', app]).then(result => result.stdout.trim(), () => '');
+    const known = await run('/usr/bin/mdls', ['-name', 'kMDItemCFBundleIdentifier', '-raw', app], LIMIT).then(result => result.stdout.trim(), () => '');
     return known === '(null)' ? '' : known;
   });
 }

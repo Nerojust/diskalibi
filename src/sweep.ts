@@ -30,7 +30,7 @@ export async function sweep(options: SweepOptions): Promise<{ projects: Found[];
     const info = await lstat(path);
     const bytes = info.blocks * 512;
     const days = (now - lastChange(info)) / DAY;
-    if (installer && bytes >= limits.installer && days >= 14) files.push({ ruleId: 'installers', name: 'Old installer', path });
+    if (installer && bytes >= limits.installer && days >= 14) files.push({ ruleId: 'installers', name: 'Old disk image or installer', path });
     else if (bytes >= limits.large && days >= 90) files.push({ ruleId: 'large-files', name: 'Large old file', path });
   }
 
@@ -38,7 +38,10 @@ export async function sweep(options: SweepOptions): Promise<{ projects: Found[];
     if ((await lstat(folder)).dev !== dev) return [];
     const next: string[] = [];
     const entries = await readdir(folder, { withFileTypes: true });
-    if (folder !== home && hasCloudMarker(entries.map(entry => entry.name))) return [];
+    const names = new Set(entries.map(entry => entry.name));
+    if (folder !== home && hasCloudMarker([...names])) return [];
+    // A git repository or a database: losing one piece ruins the whole.
+    if ((names.has('HEAD') && names.has('objects')) || ['PG_VERSION', 'ibdata1', 'WiredTiger'].some(name => names.has(name))) return [];
     for (const entry of entries) {
       const path = join(folder, entry.name);
       if (entry.isFile()) {

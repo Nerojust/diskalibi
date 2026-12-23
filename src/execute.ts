@@ -1,18 +1,22 @@
 import { execFile } from 'node:child_process';
-import { appendFile, lstat, mkdir, readFile, realpath, rename, rm, statfs, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { appendFile, lstat, mkdir, readFile, realpath, rename, rm, stat, statfs, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { dirname, join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { check } from './guard.ts';
 import { containerProblem, findRunning, NO_ANSWER, projectProblem } from './processes.ts';
 import { thisPlatform, type Platform } from './platform.ts';
-import { gitProblem } from './projects.ts';
+import { buildFolderKind, gitProblem } from './projects.ts';
+import { commandFor, placeFor } from './rules.ts';
 import { measure, projectAge } from './scan.ts';
 import type { Item, Outcome, Receipt } from './types.ts';
 
 const run = promisify(execFile);
 /** Other programs write all the time; smaller changes than this are noise. */
 const NOISE = 10_000_000;
+/** The list of removed paths starts again at this size. */
+const LOG_LIMIT = 1_000_000;
 
 export type Tools = {
   trash: (path: string) => Promise<void>;
@@ -40,7 +44,8 @@ const systemTools = (home: string, platform: Platform): Tools => ({
   snapshots: platform.snapshots,
 });
 
-const sizeNow = async (path: string): Promise<number> => measure(path).then(result => result.bytes, () => 0);
+/** What is left of an item. If that cannot be read, assume all of it, so nothing is claimed. */
+const sizeNow = async (path: string, before: number): Promise<number> => measure(path).then(result => result.bytes, error => (error.code === 'ENOENT' ? 0 : before));
 const isGone = async (path: string): Promise<boolean> => lstat(path).then(() => false, error => error.code === 'ENOENT');
 
 export async function execute(items: Item[], options: ExecuteOptions): Promise<Receipt> {
@@ -60,18 +65,20 @@ export async function execute(items: Item[], options: ExecuteOptions): Promise<R
   let saved = true;
   const save = (work: Promise<unknown>) => work.then(() => {}, () => { saved = false; });
   await save(mkdir(data, { recursive: true, mode: 0o700 }));
+  const log = join(data, 'log.jsonl');
+  if (await stat(log).then(info => info.size > LOG_LIMIT, () => false)) await rm(log, { force: true });
   const before = await tools.free();
   const outcomes: Outcome[] = [];
 
   for (const item of items) {
     progress?.(`Removing ${outcomes.length + 1} of ${items.length}...`);
-    const log = (entry: object) => save(appendFile(join(data, 'log.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`, { mode: 0o600 }));
-    if (!signal?.aborted) await log({ result: 'starting', path: item.path });
+    const note = (entry: object) => save(appendFile(log, `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`, { mode: 0o600 }));
+    if (!signal?.aborted) await note({ result: 'starting', path: item.path });
     const outcome: Outcome = signal?.aborted
       ? { path: item.path, ruleId: item.ruleId, bytes: 0, result: 'skipped', reason: 'you stopped the cleanup' }
       : await remove(item, home, platform, tools, signal);
     outcomes.push(outcome);
-    await log(outcome);
+    await note(outcome);
   }
 
   const sum = (inTrash: boolean) => outcomes.filter(outcome => (outcome.result === 'trashed') === inTrash).reduce((total, outcome) => total + outcome.bytes, 0);
@@ -90,15 +97,68 @@ export async function execute(items: Item[], options: ExecuteOptions): Promise<R
   }
   const receipt: Receipt = { at: Date.now(), expected, freed, inTrash: sum(true), outcomes, notes };
   const file = join(data, 'receipt.json');
-  await save(writeFile(`${file}.tmp`, JSON.stringify(receipt), { mode: 0o600 }).then(() => rename(`${file}.tmp`, file)));
+  const draft = `${file}.${randomUUID()}.tmp`;
+  await save(writeFile(draft, JSON.stringify(receipt), { mode: 0o600 }).then(() => rename(draft, file)));
   if (!saved) notes.push('The log or receipt could not be saved');
   return receipt;
+}
+
+/** Why an item cannot have come from `plan` as it is, if so. */
+async function itemProblem(item: Item, home: string, platform: Platform): Promise<string | undefined> {
+  const { path, ruleId, action, within, identity, newest, project } = item;
+  const known = ['delete', 'trash', 'command'].includes(action?.type) && typeof path === 'string' && typeof within === 'string'
+    && Number.isFinite(identity?.dev) && Number.isFinite(identity?.ino) && typeof newest === 'number' && !Number.isNaN(newest) && Array.isArray(item.processes);
+  if (!known) return 'its details are incomplete';
+  if (project !== dirname(path) && (project || await buildFolderKind(path))) return 'its project is missing or wrong';
+  if (action.type !== 'command') return undefined;
+  const real = await realpath(home);
+  const caches = platform.caches(real);
+  const rule = platform.rules.find(one => one.id === ruleId);
+  const same = rule && placeFor(rule.path, real, caches) === path && JSON.stringify(commandFor(rule, real, caches)) === JSON.stringify(action.argv);
+  return same ? undefined : 'its command is not one diskalibi runs';
+}
+
+/**
+ * Deletes an item for good. It is first moved aside under a name nothing else knows, so that
+ * a swapped folder or a file saved a moment ago is noticed, and put back, before anything is lost.
+ * ponytail: Node cannot delete through an open folder, so a folder inside swapped for a link
+ * during the deletion itself is still followed.
+ */
+async function destroy(item: Item, size: number): Promise<{ bytes: number; problem?: string; failed?: string }> {
+  const { path, identity, newest } = item;
+  const aside = join(dirname(path), `.diskalibi-removing-${randomUUID()}`);
+  const before = await lstat(path);
+  const putBack = async () => {
+    // Something new may have taken its place, and must not be overwritten.
+    if (!(await isGone(path))) return ` (what is left is in ${aside})`;
+    return rename(aside, path).then(() => '', () => ` (what is left is in ${aside})`);
+  };
+  await rename(path, aside);
+  try {
+    const info = await lstat(aside);
+    // Moving something changes its own date, so look at the files inside, or at a file's contents.
+    const now = info.isDirectory() ? await measure(aside, { filesOnly: true }) : undefined;
+    const same = info.dev === identity.dev && info.ino === identity.ino
+      && (now ? now.complete && now.newest <= newest : info.mtimeMs === before.mtimeMs && info.size === before.size);
+    if (!same) return { bytes: 0, problem: `something changed during the last checks${await putBack()}` };
+  } catch (error) {
+    return { bytes: 0, problem: `it could not be checked again (${(error as Error).message.split('\n')[0]})${await putBack()}` };
+  }
+  try {
+    await rm(aside, { recursive: true });
+    return { bytes: size };
+  } catch (error) {
+    const bytes = Math.max(0, size - await sizeNow(aside, size));
+    return { bytes, failed: `${(error as Error).message.split('\n')[0]}${await isGone(aside) ? '' : await putBack()}` };
+  }
 }
 
 async function remove(item: Item, home: string, platform: Platform, tools: Tools, signal?: AbortSignal): Promise<Outcome> {
   const { path, ruleId, action, within, identity } = item;
   const done = (result: Outcome['result'], bytes: number, reason?: string): Outcome => ({ path, ruleId, bytes, result, ...(reason && { reason }) });
   if (!item.selected) return done('skipped', 0, 'it was not selected');
+  const broken = await itemProblem(item, home, platform).catch(() => 'its details could not be checked');
+  if (broken) return done('skipped', 0, broken);
   const allowed = () => check(path, { home, platform, within, expect: identity, mounts: tools.mounts });
   let size: number;
   const first = await allowed();
@@ -124,7 +184,9 @@ async function remove(item: Item, home: string, platform: Platform, tools: Tools
     if (locked) return done('skipped', 0, locked);
     const last = await allowed();
     if (!last.ok) return done('skipped', 0, last.reason);
-    size = now.bytes;
+    const again = await measure(path);
+    if (!again.complete || again.newest > item.newest) return done('skipped', 0, 'something inside changed during the last checks');
+    size = again.bytes;
     if (signal?.aborted) return done('skipped', 0, 'you stopped the cleanup');
   } catch (error) {
     return done('skipped', 0, `it could not be checked (${(error as Error).message.split('\n')[0]})`);
@@ -134,13 +196,17 @@ async function remove(item: Item, home: string, platform: Platform, tools: Tools
       await tools.trash(path);
       return await isGone(path) ? done('trashed', size) : done('failed', 0, 'it could not be moved to the Trash');
     }
-    if (action.type === 'command') await tools.run(action.argv);
-    else await rm(path, { recursive: true });
-    return done('removed', Math.max(0, size - await sizeNow(path)));
+    if (action.type === 'command') {
+      await tools.run(action.argv);
+      const bytes = Math.max(0, size - await sizeNow(path, size));
+      return bytes || !size ? done('removed', bytes) : done('failed', 0, 'the command removed nothing');
+    }
+    const { bytes, problem, failed } = await destroy(item, size);
+    return problem ? done('skipped', 0, problem) : failed ? done('failed', bytes, failed) : done('removed', bytes);
   } catch (error) {
     if (action.type === 'trash' && await isGone(path)) return done('trashed', size);
     // A failed removal may still have removed part of it, so count what is gone.
-    const bytes = action.type === 'trash' ? 0 : Math.max(0, size - await sizeNow(path));
+    const bytes = action.type === 'trash' ? 0 : Math.max(0, size - await sizeNow(path, size));
     return done('failed', bytes, (error as Error).message.split('\n')[0]);
   }
 }
@@ -161,7 +227,9 @@ export async function lastReceipt(home: string, platform = thisPlatform()): Prom
   try {
     const receipt = JSON.parse(await readFile(join(platform.dataDir(home), 'receipt.json'), 'utf8')) as Receipt;
     const numbers = [receipt.at, receipt.expected, receipt.freed, receipt.inTrash].every(Number.isFinite);
-    return numbers && Array.isArray(receipt.notes) && receipt.outcomes.every(outcome => typeof outcome.path === 'string') ? receipt : undefined;
+    const text = receipt.notes.every(note => typeof note === 'string')
+      && receipt.outcomes.every(({ path, reason }) => typeof path === 'string' && (reason === undefined || typeof reason === 'string'));
+    return numbers && text && !Number.isNaN(new Date(receipt.at).getTime()) ? receipt : undefined;
   } catch {
     return undefined;
   }

@@ -1,13 +1,14 @@
 import { execFile } from 'node:child_process';
 import { access, constants, lstat, readdir, realpath } from 'node:fs/promises';
-import { basename, delimiter, dirname, join } from 'node:path';
+import { basename, delimiter, dirname, join, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { check } from './guard.ts';
 import { inside } from './history.ts';
-import { findLeftovers } from './leftovers.ts';
+import { APP_ID, findLeftovers } from './leftovers.ts';
 import { containerProblem, findRunning, projectProblem } from './processes.ts';
 import { thisPlatform, type Platform } from './platform.ts';
-import { gitProblem, inspector, KINDS } from './projects.ts';
+import { gitProblem, inspector, KINDS, unknownPackage, versionControl } from './projects.ts';
+import { commandFor, placeFor } from './rules.ts';
 import { measure, projectAge } from './scan.ts';
 import { LIMITS, sweep } from './sweep.ts';
 import type { Action, Item, Limits, Plan, Rule } from './types.ts';
@@ -81,6 +82,7 @@ export async function plan(options: PlanOptions): Promise<Plan> {
     if (!complete) return skip(name, 'part of it could not be read', bytes);
     const { keep, decide } = contents.result();
     if (keep) return skip(name, keep, bytes);
+    const unsure: string[] = [];
     let changed = newest;
     let projectNewest: number | undefined;
     const box = containerProblem(path, commands);
@@ -96,6 +98,13 @@ export async function plan(options: PlanOptions): Promise<Plan> {
     if (project) {
       const problem = await gitProblem(path);
       if (problem) return skip(name, problem, bytes);
+      const unknown = kindId === 'node-modules' ? await unknownPackage(path) : undefined;
+      if (unknown) unsure.push(`Contains ${unknown}, which the lockfile does not mention.`);
+      if (!(await versionControl(path))) unsure.push('Its project is not in git, so nothing confirms this can be rebuilt.');
+    }
+    if (unsure.length) {
+      review = true;
+      cost = `${unsure.join(' ')} ${cost}`;
     }
     if (decide) {
       review = true;
@@ -110,7 +119,7 @@ export async function plan(options: PlanOptions): Promise<Plan> {
   }
 
   const caches = platform.caches(home);
-  const place = (path: string): string | undefined => (path.startsWith('<caches>/') ? caches && join(caches, path.slice(9)) : join(home, path));
+  const place = (path: string) => placeFor(path, home, caches);
   for (const rule of rules) {
     const location = place(rule.path);
     if (!location) continue;
@@ -130,7 +139,7 @@ export async function plan(options: PlanOptions): Promise<Plan> {
       skip(rule.name, `${rule.action.argv[0]} is not installed`);
       continue;
     }
-    const command = rule.action.type === 'command' ? rule.action.argv.map(part => part.replace('<home>', home).replace('<caches>', caches ?? '')) : undefined;
+    const command = commandFor(rule, home, caches);
     const paths = rule.items === 'whole' ? [location] : await folders(location, rule.items === 'files');
     for (const path of paths) {
       await add({
@@ -142,10 +151,12 @@ export async function plan(options: PlanOptions): Promise<Plan> {
 
   progress?.('Looking for leftovers from removed apps...');
   const leftovers = new Set(platform.hasLeftovers ? await findLeftovers({ home, installedIds: options.installedIds }) : []);
+  const isRunning = (id: string) => APP_ID.test(id) && commands.some(command => command.toLowerCase().includes(id.toLowerCase()));
   for (const path of leftovers) {
+    if (isRunning(basename(path))) continue;
     await add({
-      ruleId: 'app-leftovers', name: `Leftovers: ${basename(path)}`, path, within: dirname(path), review: true,
-      why: 'No app with this ID was found on this Mac', cost: 'May include documents you made in that app; they cannot be recovered',
+      ruleId: 'app-leftovers', name: `Leftovers: ${basename(path)}`, path, within: dirname(path), review: true, processes: [basename(path)],
+      why: 'Spotlight found no app with this ID; it cannot see apps on disks that are not connected', cost: 'May include documents you made in that app; they cannot be recovered',
     }).catch(() => {});
   }
 
@@ -154,9 +165,9 @@ export async function plan(options: PlanOptions): Promise<Plan> {
       const at = place(rule.path);
       return at && (inside(at, path) || inside(path, at));
     });
-    if (claimed || leftovers.has(path) || basename(path).startsWith('com.apple.') || platform.realData.has(basename(path))) continue;
+    if (claimed || leftovers.has(path) || basename(path).startsWith('com.apple.') || platform.realData.has(basename(path)) || isRunning(basename(path))) continue;
     await add({
-      ruleId: 'app-caches', name: `App cache: ${basename(path)}`, path, within: dirname(path), smallest: limits.cache, review: true,
+      ruleId: 'app-caches', name: `App cache: ${basename(path)}`, path, within: dirname(path), smallest: limits.cache, review: true, processes: APP_ID.test(basename(path)) ? [basename(path)] : [],
       why: 'Apps usually recreate what they store here', cost: 'The app may be slower at first; some apps keep real data here, so check you know this one',
     }).catch(() => {});
   }
@@ -167,7 +178,7 @@ export async function plan(options: PlanOptions): Promise<Plan> {
     const project = dirname(path);
     const kind = KINDS.find(candidate => candidate.id === ruleId)!;
     await add({
-      ruleId, kindId: ruleId, name: `${name}: ${basename(project)}`, path, within: project, project,
+      ruleId, kindId: ruleId, name: `${name}: ${project.slice(home.length + 1).split(sep).slice(-2).join('/')}`, path, within: project, project,
       why: 'Rebuilt from the project beside it', cost: kind.cost,
     }).catch(() => {});
   }
@@ -175,7 +186,7 @@ export async function plan(options: PlanOptions): Promise<Plan> {
     await add({
       ruleId, name: `${name}: ${basename(path)}`, path, within: dirname(path), review: true,
       why: ruleId === 'installers' ? 'A disk image or installer, not changed for 14 days or more' : 'Not changed for 90 days or more',
-      cost: 'It may hold personal files; open it first, because it cannot be recovered',
+      cost: 'It may hold personal files, or be part of a database, backup or virtual machine; open it first, because it cannot be recovered',
     }).catch(() => {});
   }
   progress?.('');

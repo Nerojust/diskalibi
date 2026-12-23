@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { access, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { lockProblem, parseMounts } from './guard.ts';
@@ -10,6 +10,7 @@ import type { Rule } from './types.ts';
 import { windows } from './windows.ts';
 
 const run = promisify(execFile);
+const LIMIT = { timeout: 10_000, killSignal: 'SIGKILL' } as const;
 
 /** Everything that differs between systems. Folder names are relative to the home folder. */
 export type Platform = {
@@ -52,6 +53,8 @@ export type Platform = {
   snapshots: () => Promise<number>;
 };
 
+/** Caches holding edit history, environments, databases, downloaded AI models, or files that cloud tools have not uploaded yet. */
+const REAL_DATA = new Set(['JetBrains', 'Google', 'pypoetry', 'deno', 'huggingface', 'torch', 'lm-studio', 'gpt4all', 'whisper', 'kagglehub', 'modelscope', 'llama.cpp', 'rclone', 'onedriver', 'gdfuse']);
 const KEYS = ['.ssh', '.gnupg', '.aws', '.kube'];
 
 const MAC_GUARDED = [
@@ -71,15 +74,17 @@ export const mac: Platform = {
   unsearched: ['Library', 'Pictures', ...MAC_MEDIA],
   installers: new Set(['.dmg', '.pkg', '.iso', '.xip', '.ipsw']),
   rules: RULES,
-  realData: new Set(['JetBrains', 'pypoetry']),
+  realData: REAL_DATA,
   hasLeftovers: true,
   caches: home => join(home, 'Library/Caches'),
   dataDir: home => join(home, 'Library/Application Support/diskalibi'),
-  mounts: async () => parseMounts((await run('/sbin/mount')).stdout),
+  mounts: async () => parseMounts((await run('/sbin/mount', [], LIMIT)).stdout),
   running: () => systemProcesses(),
   lockProblem: path => lockProblem(path),
   trash: async path => { await run('/usr/bin/trash', [path]); },
-  snapshots: async () => (await run('/usr/bin/tmutil', ['listlocalsnapshots', '/System/Volumes/Data'])).stdout.split('\n').filter(line => line.startsWith('com.')).length,
+  // Came with macOS 15.
+  hasTrash: () => access('/usr/bin/trash').then(() => true, () => false),
+  snapshots: async () => (await run('/usr/bin/tmutil', ['listlocalsnapshots', '/System/Volumes/Data'], LIMIT)).stdout.split('\n').filter(line => line.startsWith('com.')).length,
 };
 
 /** The same rule as on a Mac, with what differs on Linux. */
@@ -107,8 +112,7 @@ export const linux: Platform = {
   unsearched: LINUX_GUARDED,
   installers: new Set(['.deb', '.rpm', '.iso']),
   rules: LINUX_RULES,
-  // Edit history, environments, downloaded AI models, and files that cloud tools have not uploaded yet.
-  realData: new Set(['JetBrains', 'Google', 'pypoetry', 'huggingface', 'torch', 'lm-studio', 'gpt4all', 'whisper', 'kagglehub', 'modelscope', 'llama.cpp', 'rclone', 'onedriver', 'gdfuse']),
+  realData: REAL_DATA,
   hasLeftovers: false,
   caches: home => cacheFolder(home),
   dataDir: home => join(xdg('XDG_DATA_HOME', home, '.local/share'), 'diskalibi'),
@@ -117,7 +121,7 @@ export const linux: Platform = {
   lockProblem: path => lockProblem(path, process.getuid!(), []),
   // A full path always starts with a slash, so it cannot be mistaken for an option.
   trash: async path => { await run('gio', ['trash', path]); },
-  hasTrash: () => run('gio', ['version']).then(() => true, () => false),
+  hasTrash: () => run('gio', ['version'], LIMIT).then(() => true, () => false),
   notes: async home => receiptNotes(home, await readMounts(), await readFile('/proc/version', 'utf8')),
   snapshots: async () => 0,
 };
