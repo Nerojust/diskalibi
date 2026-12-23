@@ -21,3 +21,7 @@ export type Scan = {
 };
 
 export type Growth = { path: string; bytes: number; estimated: boolean };
+
+export type Identity = { dev: number; ino: number };
+
+export type Action = { type: 'delete' } | { type: 'trash' } | { type: 'command'; argv: string[] };

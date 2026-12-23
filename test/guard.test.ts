@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict';
+import { lstat, mkdir, symlink } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { check, parseMounts } from '../src/guard.ts';
+import { put, tempHome } from './helpers.ts';
+
+const quiet = { mounts: async () => [] };
+
+test('allows an ordinary folder inside its location', async t => {
+  const home = await tempHome(t);
+  await put(join(home, 'cache/x/file'));
+  const { dev, ino } = await lstat(join(home, 'cache/x'));
+  assert.deepEqual(await check(join(home, 'cache/x'), { home, within: join(home, 'cache'), ...quiet }), { ok: true, identity: { dev, ino } });
+});
+
+test('refuses system, home and parent paths', async t => {
+  const home = await tempHome(t);
+  for (const path of ['/', '/usr', home, dirname(home)]) {
+    assert.equal((await check(path, { home, within: '/', ...quiet })).ok, false, path);
+  }
+});
+
+test('refuses personal and secret folders, their contents and their parents', async t => {
+  const home = await tempHome(t);
+  for (const name of ['.ssh', '.gnupg', '.aws', 'Library/Keychains', 'Desktop', 'Documents', 'Downloads', 'Pictures', 'Movies', 'Music',
+    'Library/Mobile Documents', 'Library/CloudStorage', 'Library/Mail', 'Library/Messages', 'Library/Containers', 'Library/Group Containers', 'Dropbox']) {
+    await put(join(home, name, 'sub/file'), 10);
+    for (const path of [name, `${name}/sub`]) {
+      assert.equal((await check(join(home, path), { home, within: home, action: 'trash', ...quiet })).ok, false, path);
+    }
+  }
+  assert.equal((await check(join(home, 'Library'), { home, within: home, ...quiet })).ok, false);
+});
+
+test('refuses whole system areas of Library', async t => {
+  const home = await tempHome(t);
+  await put(join(home, 'Library/Caches/x/file'), 10);
+  assert.equal((await check(join(home, 'Library/Caches'), { home, within: home, ...quiet })).ok, false);
+  assert.equal((await check(join(home, 'Library/Caches/x'), { home, within: home, ...quiet })).ok, true);
+});
+
+test('refuses paths outside the location, including look-alike names', async t => {
+  const home = await tempHome(t);
+  await put(join(home, 'cache-other/x/file'), 10);
+  await mkdir(join(home, 'cache'));
+  const within = join(home, 'cache');
+  assert.equal((await check(join(home, 'cache-other/x'), { home, within, ...quiet })).ok, false);
+  assert.equal((await check(`${home}/cache/../cache-other/x`, { home, within, ...quiet })).ok, false);
+});
+
+test('refuses links and paths that escape through one', async t => {
+  const home = await tempHome(t);
+  await put(join(home, 'real/x/file'), 10);
+  await mkdir(join(home, 'cache'));
+  await symlink(join(home, 'real'), join(home, 'cache/link'));
+  const within = join(home, 'cache');
+  assert.equal((await check(join(home, 'cache/link'), { home, within, ...quiet })).ok, false);
+  assert.equal((await check(join(home, 'cache/link/x'), { home, within, ...quiet })).ok, false);
+});
+
+test('refuses changed, missing and other-volume items', async t => {
+  const home = await tempHome(t);
+  await put(join(home, 'cache/x/file'), 10);
+  const path = join(home, 'cache/x');
+  const within = join(home, 'cache');
+  const { dev, ino } = await lstat(path);
+  assert.equal((await check(path, { home, within, expect: { dev, ino: ino + 1 }, ...quiet })).ok, false);
+  assert.equal((await check(join(within, 'gone'), { home, within, ...quiet })).ok, false);
+  assert.equal((await check(path, { home, within, deviceOf: async p => (p === path ? 2 : 1), ...quiet })).ok, false);
+});
+
+test('refuses an item with a phone or disk mounted inside, or an unreadable mount list', async t => {
+  const home = await tempHome(t);
+  await put(join(home, 'cache/x/file'), 10);
+  const path = join(home, 'cache/x');
+  const within = join(home, 'cache');
+  assert.equal((await check(path, { home, within, mounts: async () => [join(path, 'DeviceFS')] })).ok, false);
+  assert.equal((await check(path, { home, within, mounts: async () => { throw new Error('no'); } })).ok, false);
+});
+
+test('reads mount points containing spaces', () => {
+  const text = 'devices -- file:///Users/a/Library/Data/ on /Users/a/Library/Developer/CoreDevice/DeviceFS (devicefs, local)\n'
+    + '/dev/disk9s1 on /Volumes/My Disk (1) (apfs, local)\n/dev/disk3s5 on /System/Volumes/Data (apfs)\n';
+  assert.deepEqual(parseMounts(text), ['/Users/a/Library/Developer/CoreDevice/DeviceFS', '/Volumes/My Disk (1)', '/System/Volumes/Data']);
+  assert.throws(() => parseMounts('something else\n'));
+});
+
+test('in personal folders allows only build folders and single files, and only to the Trash', async t => {
+  const home = await tempHome(t);
+  const within = join(home, 'Documents');
+  const modules = join(home, 'Documents/app/node_modules');
+  await put(join(modules, 'x/file'), 10);
+  await put(join(home, 'Documents/app/package.json'), 10);
+  const ok = async (path: string, action: 'trash' | 'delete') => (await check(path, { home, within, action, ...quiet })).ok;
+  assert.equal(await ok(modules, 'trash'), false, 'no lockfile');
+  await put(join(home, 'Documents/app/package-lock.json'), 10);
+  assert.equal(await ok(modules, 'trash'), true);
+  assert.equal(await ok(modules, 'delete'), false);
+  assert.equal(await ok(join(home, 'Documents/app'), 'trash'), false);
+  const file = await put(join(home, 'Documents/film.mov'), 10);
+  assert.equal(await ok(file, 'trash'), true);
+  assert.equal(await ok(file, 'delete'), false);
+  const inLibrary = await put(join(home, 'Documents/My.photoslibrary/originals/a.jpg'), 10);
+  assert.equal(await ok(inLibrary, 'trash'), false);
+});
