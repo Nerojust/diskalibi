@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { stripVTControlCharacters as plain } from 'node:util';
 import type { Item } from '../src/types.ts';
+import { cleaningTest } from './helpers.ts';
 import { bar, painter, press, renderPicker, tooSmall, width, type Picker, plainText, utf8 } from '../src/ui.ts';
 
 const MB = 1_000_000;
@@ -84,7 +85,7 @@ test('always fits the window and shows the highlighted item', () => {
   }
 });
 
-test('shows where the highlighted item is and what it costs', () => {
+cleaningTest('shows where the highlighted item is and what it costs', () => {
   const text = renderPicker(start([item('a')]), view).join('\n');
   assert.match(text, /~\/work\/a/);
   assert.match(text, /Cost/);

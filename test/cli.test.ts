@@ -129,7 +129,7 @@ cleaningTest('receipt with no history', async t => {
 });
 
 test('hides control characters in file names', () => {
-  assert.equal(show('/h/a\x1b[31mb\u202e', '/h'), '~/a?[31mb?');
+  assert.equal(show(join('/h', 'a\x1b[31mb\u202e'), join('/h')), join('~', 'a?[31mb?'));
 });
 
 cleaningTest('every command opens with the name and byline', async t => {

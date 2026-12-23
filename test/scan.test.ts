@@ -3,7 +3,7 @@ import { chmod, link, lstat, mkdir, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { measure } from '../src/scan.ts';
-import { MB, put, scan, tempHome } from './helpers.ts';
+import { MB, onWindows, put, scan, tempHome } from './helpers.ts';
 
 test('counts a hard-linked file once', async t => {
   const home = await tempHome(t);
@@ -45,7 +45,7 @@ test('skips private folders unless all is set', async t => {
   assert.ok((all.folders[join(home, 'Documents')]?.bytes ?? 0) >= 2 * MB);
 });
 
-test('unreadable folder marks its parents incomplete', async t => {
+test('unreadable folder marks its parents incomplete', { skip: onWindows && 'Windows has its own test' }, async t => {
   const home = await tempHome(t);
   await put(join(home, 'a/visible'), 2 * MB);
   await put(join(home, 'a/locked/file'));

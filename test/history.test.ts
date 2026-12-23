@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { compare, estimateGrowth, loadScans, pickBaseline, saveScan } from '../src/history.ts';
 import type { Folder, Scan, Skip } from '../src/types.ts';
-import { DAY, MB, tempHome } from './helpers.ts';
+import { DAY, MB, onWindows, tempHome } from './helpers.ts';
 
 const GB = 1000 * MB;
 function make(folders: Record<string, number | Partial<Folder>>, extra: Partial<Scan> = {}): Scan {
@@ -69,6 +69,7 @@ test('saved scans are private and limited to 30', async t => {
   for (let day = 0; day < 33; day++) await saveScan(dir, make({}, { takenAt: Date.now() - day * DAY }));
   const names = await readdir(dir);
   assert.equal(names.length, 30);
+  if (onWindows) return; // There, the folder they are in is already private.
   assert.equal((await stat(join(dir, names[0]!))).mode & 0o777, 0o600);
   assert.equal((await stat(dir)).mode & 0o777, 0o700);
 });

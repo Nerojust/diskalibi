@@ -167,3 +167,9 @@ test('real Windows: sizes match what Windows says', only, async t => {
   assert.ok(said > 15 * MB && said < 20 * MB, String(said));
   assert.ok(Math.abs(await bytesOf(home) - said) < said / 100);
 });
+
+test('names the deepest folder that explains the size', async t => {
+  const home = await tempHome(t);
+  await put(join(home, 'work/app/cache/a'), 20 * MB);
+  assert.ok((await say(home, [])).text.includes(`  ${join('~', 'work/app/cache')}\n`));
+});
