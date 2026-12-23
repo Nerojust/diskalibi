@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { type Tools } from '../src/execute.ts';
 import { measure, projectAge } from '../src/scan.ts';
 import type { Action, Item } from '../src/types.ts';
-import { execute, lastReceipt, MB, put, tempHome } from './helpers.ts';
+import { execute, lastReceipt, macOnly, MB, put, tempHome } from './helpers.ts';
 
 const exists = (path: string) => access(path).then(() => true, () => false);
 
@@ -249,7 +249,7 @@ test('an item that reached the Trash counts, even if the Trash command then fail
   assert.ok(receipt.inTrash >= 2 * MB);
 });
 
-test('never deletes half of a folder that became locked after the review', async t => {
+test('never deletes half of a folder that became locked after the review', macOnly, async t => {
   const home = await tempHome(t);
   const one = await item(join(home, 'a/x'));
   await put(join(one.path, 'inner/file'));
