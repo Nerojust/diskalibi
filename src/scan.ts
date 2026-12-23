@@ -19,6 +19,8 @@ export type ScanOptions = {
   signal?: AbortSignal;
   onProgress?: (files: number) => void;
   deviceOf?: (path: string) => Promise<number>;
+  /** Folder names to leave out. */
+  ignore?: Set<string>;
 };
 
 type Node = Folder & { path: string; parent?: Node };
@@ -26,14 +28,14 @@ type Node = Folder & { path: string; parent?: Node };
 export const deviceOfPath = async (path: string): Promise<number> => (await lstat(path)).dev;
 
 export async function scan(options: ScanOptions): Promise<Scan> {
-  const { all = false, signal, onProgress, deviceOf = deviceOfPath } = options;
+  const { all = false, signal, onProgress, deviceOf = deviceOfPath, ignore } = options;
   const root = await realpath(options.home);
   const device = await deviceOf(root);
   const hidden = new Set(all ? [] : PRIVATE.map(name => join(root, name)));
   const recentFrom = Date.now() - WEEK;
   const skipped: Skip[] = [];
   const linked = new Set<string>();
-  const top: Node = { path: root, bytes: 0, recentBytes: 0, complete: true };
+  const top: Node = { path: root, bytes: 0, recentBytes: 0, newest: 0, complete: true };
   const nodes = [top];
   const queue = [top];
   let files = 0;
@@ -52,6 +54,7 @@ export async function scan(options: ScanOptions): Promise<Scan> {
         skipped.push({ path: node.path, reason: 'other-volume' });
         return;
       }
+      node.newest = (await lstat(node.path)).mtimeMs;
       entries = await readdir(node.path, { withFileTypes: true });
     } catch (error) {
       return skip(node, node.path, error);
@@ -59,18 +62,20 @@ export async function scan(options: ScanOptions): Promise<Scan> {
     for (const entry of entries) {
       const path = join(node.path, entry.name);
       if (entry.isDirectory()) {
+        if (ignore?.has(entry.name)) continue;
         if (hidden.has(path)) {
           node.complete = false;
           skipped.push({ path, reason: 'private' });
           continue;
         }
-        const child: Node = { path, parent: node, bytes: 0, recentBytes: 0, complete: true };
+        const child: Node = { path, parent: node, bytes: 0, recentBytes: 0, newest: 0, complete: true };
         nodes.push(child);
         queue.push(child);
         continue;
       }
       try {
         const info = await lstat(path);
+        node.newest = Math.max(node.newest, info.mtimeMs, info.birthtimeMs);
         if (info.nlink > 1) {
           const id = `${info.dev}:${info.ino}`;
           if (linked.has(id)) continue;
@@ -99,13 +104,14 @@ export async function scan(options: ScanOptions): Promise<Scan> {
 
   // Children always come after their parents, so walk backwards to add totals up.
   const folders: Record<string, Folder> = {};
-  for (const { path, parent, bytes, recentBytes, complete } of nodes.reverse()) {
+  for (const { path, parent, bytes, recentBytes, newest, complete } of nodes.reverse()) {
     if (parent) {
       parent.bytes += bytes;
       parent.recentBytes += recentBytes;
+      parent.newest = Math.max(parent.newest, newest);
       parent.complete &&= complete;
     }
-    if (bytes >= SMALLEST_KEPT || !parent) folders[path] = { bytes, recentBytes, complete };
+    if (bytes >= SMALLEST_KEPT || !parent) folders[path] = { bytes, recentBytes, newest, complete };
   }
   const space = await statfs(root);
   return {

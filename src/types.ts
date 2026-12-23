@@ -2,6 +2,8 @@ export type Folder = {
   bytes: number;
   /** Bytes in files created during the last 7 days. */
   recentBytes: number;
+  /** Latest modification or creation time of anything inside. */
+  newest: number;
   /** False when something inside could not be, or was not, measured. */
   complete: boolean;
 };
@@ -25,3 +27,43 @@ export type Growth = { path: string; bytes: number; estimated: boolean };
 export type Identity = { dev: number; ino: number };
 
 export type Action = { type: 'delete' } | { type: 'trash' } | { type: 'command'; argv: string[] };
+
+export type Rule = {
+  id: string;
+  name: string;
+  /** Relative to the home folder. */
+  path: string;
+  items: 'whole' | 'children';
+  why: string;
+  cost: string;
+  /** Skip while any of these run. */
+  processes: string[];
+  /** In commands, <home> is replaced with the home folder. */
+  action: Action;
+  /** The command decides what is old enough, so the size is a maximum. */
+  toolDecides?: boolean;
+  review?: boolean;
+  /** Official documentation that justifies the rule. */
+  source: string;
+};
+
+export type Item = {
+  ruleId: string;
+  name: string;
+  path: string;
+  within: string;
+  bytes: number;
+  why: string;
+  cost: string;
+  action: Action;
+  identity: Identity;
+  selected: boolean;
+  /** Might matter to someone: only a person may confirm it, never --yes. */
+  review: boolean;
+  /** The real saving may be smaller than `bytes`. */
+  upTo: boolean;
+};
+
+export type Plan = { items: Item[]; skipped: { name: string; reason: string; bytes: number }[] };
+
+export type Limits = { large: number; installer: number; cache: number };
