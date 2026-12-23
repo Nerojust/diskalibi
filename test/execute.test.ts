@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { access, chmod, lstat, mkdir, readFile, rename, rm, stat } from 'node:fs/promises';
+import { access, chmod, link, lstat, mkdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { execute, lastReceipt, type Tools } from '../src/execute.ts';
@@ -247,4 +247,32 @@ test('an item that reached the Trash counts, even if the Trash command then fail
   const receipt = await execute([one], { home, settleMs: 0, tools: tools([0], { trash }) });
   assert.equal(receipt.outcomes[0]!.result, 'trashed');
   assert.ok(receipt.inTrash >= 2 * MB);
+});
+
+test('never deletes half of a folder that became locked after the review', async t => {
+  const home = await tempHome(t);
+  const one = await item(join(home, 'a/x'));
+  await put(join(one.path, 'inner/file'));
+  one.newest = Infinity;
+  await chmod(join(one.path, 'inner'), 0o555);
+  const receipt = await execute([one], { home, settleMs: 0, tools: tools() }).finally(() => chmod(join(one.path, 'inner'), 0o755));
+  assert.equal(receipt.outcomes[0]!.result, 'skipped');
+  assert.match(receipt.outcomes[0]!.reason!, /locked/);
+  assert.equal(await exists(join(one.path, 'file')), true);
+});
+
+test('leaves a cache alone if a container started using it after the review', async t => {
+  const home = await tempHome(t);
+  const one = await item(join(home, 'a/x'));
+  const receipt = await execute([one], { home, settleMs: 0, tools: tools([0], { running: async () => [`box:${join(home, 'a')}/`] }) });
+  assert.match(receipt.outcomes[0]!.reason!, /container/);
+});
+
+test('does not claim space for files whose other copy stays', async t => {
+  const home = await tempHome(t);
+  const one = await item(join(home, 'a/x'));
+  await link(await put(join(home, 'store/shared'), 3 * MB), join(one.path, 'shared'));
+  one.newest = Infinity;
+  const receipt = await execute([one], { home, settleMs: 0, tools: tools([0, 2 * MB]) });
+  assert.ok(receipt.expected < 2.5 * MB, String(receipt.expected));
 });

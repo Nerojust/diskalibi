@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { access, chmod, rm } from 'node:fs/promises';
+import { access, chmod, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { main, show, type Io } from '../src/cli.ts';
@@ -114,8 +114,10 @@ test('an interrupted sweep removes nothing', async t => {
 
 test('a failed removal exits 1 and says why', async t => {
   const { home, gradle } = await withCaches(t);
-  await chmod(gradle, 0o500);
-  const { code, text } = await run(home, ['clean', '--yes', '--rule', 'gradle'], { overrides: quiet }).finally(() => chmod(gradle, 0o700));
+  const trash = async () => { throw new Error('no room'); };
+  const overrides = { ...quiet, execute: { ...quiet.execute, tools: { ...quiet.execute.tools, trash } } };
+  const { code, text } = await run(home, ['clean', '--trash', '--yes', '--rule', 'gradle'], { overrides });
+  assert.equal(await exists(gradle), true);
   assert.equal(code, 1);
   assert.match(text, /Could not remove/);
 });
@@ -267,4 +269,11 @@ test('the last look names every item, however many there are', async t => {
   for (let index = 0; index < 15; index++) await put(join(home, `.gradle/caches/v${index}/file`), 2 * MB);
   const { text } = await run(home, ['clean', '--all'], { overrides: quiet, pick: pickAll(), ask: async () => 'n' });
   for (let index = 0; index < 15; index++) assert.match(text, new RegExp(`caches/v${index}\\n`));
+});
+
+test('--version prints only the version', async t => {
+  const { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  const { code, text } = await run(await tempHome(t), ['--version']);
+  assert.equal(code, 0);
+  assert.equal(text.trim(), version);
 });

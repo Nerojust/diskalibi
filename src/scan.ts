@@ -26,6 +26,8 @@ export type ScanOptions = {
   ignore?: (path: string) => Promise<boolean>;
   /** Judge age by files alone, so removing a neighbouring folder does not count as a change. */
   filesOnly?: boolean;
+  /** Leave out files that have another copy (hard link) elsewhere: removing this one frees nothing. */
+  ownOnly?: boolean;
   /** Called for everything found. */
   onEntry?: (path: string, isFolder: boolean) => void;
 };
@@ -41,13 +43,13 @@ type Node = Folder & { path: string; parent?: Node };
 export const deviceOfPath = async (path: string): Promise<number> => (await lstat(path)).dev;
 
 export async function scan(options: ScanOptions): Promise<Scan> {
-  const { all = false, signal, onProgress, deviceOf = deviceOfPath, ignore, filesOnly = false, onEntry } = options;
+  const { all = false, signal, onProgress, deviceOf = deviceOfPath, ignore, filesOnly = false, ownOnly = false, onEntry } = options;
   const root = await realpath(options.home);
   const device = await deviceOf(root);
   const hidden = new Set(all ? [] : PRIVATE.map(name => join(root, name)));
   const recentFrom = Date.now() - WEEK;
   const skipped: Skip[] = [];
-  const linked = new Set<string>();
+  const linked = new Map<string, { node: Node; bytes: number; recent: number; unseen: number }>();
   const top: Node = { path: root, bytes: 0, recentBytes: 0, newest: 0, complete: true };
   const nodes = [top];
   const queue = [top];
@@ -91,14 +93,19 @@ export async function scan(options: ScanOptions): Promise<Scan> {
       try {
         const info = await lstat(path);
         node.newest = Math.max(node.newest, lastChange(info));
+        const bytes = info.blocks * 512;
+        const recent = info.birthtimeMs > recentFrom ? bytes : 0;
         if (info.nlink > 1) {
           const id = `${info.dev}:${info.ino}`;
-          if (linked.has(id)) continue;
-          linked.add(id);
+          const seen = linked.get(id);
+          if (seen) {
+            seen.unseen--;
+            continue;
+          }
+          linked.set(id, { node, bytes, recent, unseen: info.nlink - 1 });
         }
-        const bytes = info.blocks * 512;
         node.bytes += bytes;
-        if (info.birthtimeMs > recentFrom) node.recentBytes += bytes;
+        node.recentBytes += recent;
         if (++files % 5000 === 0) onProgress?.(files);
       } catch (error) {
         skip(node, path, error);
@@ -116,6 +123,14 @@ export async function scan(options: ScanOptions): Promise<Scan> {
   }
   await Promise.all(active);
   for (const node of queue) node.complete = false;
+
+  if (ownOnly) {
+    for (const { node, bytes, recent, unseen } of linked.values()) {
+      if (unseen <= 0) continue;
+      node.bytes -= bytes;
+      node.recentBytes -= recent;
+    }
+  }
 
   // Children always come after their parents, so walk backwards to add totals up.
   const folders: Record<string, Folder> = {};
@@ -136,11 +151,11 @@ export async function scan(options: ScanOptions): Promise<Scan> {
   };
 }
 
-/** Size and age of one file or folder. */
+/** Age of one file or folder, and the space that removing it would free. */
 export async function measure(path: string, options: Omit<ScanOptions, 'home' | 'all'> = {}) {
   const info = await lstat(path);
-  if (info.isFile()) return { bytes: info.blocks * 512, newest: lastChange(info), complete: true };
-  const result = await scan({ home: path, all: true, ...options });
+  if (info.isFile()) return { bytes: info.nlink > 1 ? 0 : info.blocks * 512, newest: lastChange(info), complete: true };
+  const result = await scan({ home: path, all: true, ownOnly: true, ...options });
   const top = result.folders[result.root]!;
   return { ...top, complete: top.complete && result.complete && !result.skipped.some(skip => skip.reason === 'other-volume') };
 }

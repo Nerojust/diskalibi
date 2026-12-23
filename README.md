@@ -44,7 +44,8 @@ It tries very hard not to.
 
 - **Nothing is picked for you**, and nothing goes until you say yes.
 - **Deleting is permanent.** Not sure? Press `t` and use the Trash. The space comes back when you empty it.
-- **Anything changed in the last 14 days is left alone.** So are caches whose tool is running.
+- **Anything changed in the last 14 days is left alone.** So are caches whose tool is running, and anything a running Docker or Podman container uses.
+- **All or nothing.** If part of a folder is locked, the whole folder is left alone instead of being half deleted.
 - **Build folders get searched first.** If git tracks something inside, or doesn't ignore it, the folder is left alone. Gradle, Rust, Next.js and Dart folders are also checked for common kinds of key, database, document and finished app. If one turns up, you're asked to decide.
 - **`node_modules` and `Pods` get a lighter check:** only for such files lying outside a package. Xcode build data is checked only for finished apps. The check goes by file name, so it can miss things. Don't store anything precious in a build folder.
 - **Photos, Mail, Messages, passwords and the cloud folders it recognises** (Dropbox, OneDrive, Google Drive and others) are off limits.
@@ -77,6 +78,9 @@ const chosen = items.filter(item => item.ruleId === 'gradle' && !item.review).ma
 const receipt = await execute(chosen, { home: process.env.HOME! });
 ```
 This really deletes things, without asking. Only give `execute` items that came from `plan`.
+
+## Something wrong?
+Open an [issue](https://github.com/Nerojust/diskalibi/issues) and include what `diskalibi --version` says. For a security problem, see [SECURITY.md](https://github.com/Nerojust/diskalibi/blob/main/SECURITY.md) instead.
 
 ## Licence
 Apache-2.0. No warranty: the files have alibis, we have a disclaimer.

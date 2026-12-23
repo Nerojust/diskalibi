@@ -3,9 +3,9 @@ import { appendFile, lstat, mkdir, readFile, realpath, rename, rm, statfs, write
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { promisify } from 'node:util';
-import { check } from './guard.ts';
+import { check, lockProblem } from './guard.ts';
 import { dataDir } from './history.ts';
-import { findRunning, projectProblem, systemProcesses } from './processes.ts';
+import { containerProblem, findRunning, projectProblem, systemProcesses } from './processes.ts';
 import { gitProblem } from './projects.ts';
 import { measure, projectAge } from './scan.ts';
 import type { Item, Outcome, Receipt } from './types.ts';
@@ -96,7 +96,9 @@ async function remove(item: Item, home: string, tools: Tools): Promise<Outcome> 
     if (!now.complete) return done('skipped', 0, 'part of it could not be read');
     if (now.newest > item.newest) return done('skipped', 0, 'something inside changed after you reviewed it');
     // Measuring can take a while, so ask what is running only now, afresh for every item.
-    const commands = item.processes.length || item.project ? await tools.running() : [];
+    const commands = await tools.running();
+    const box = containerProblem(path, commands);
+    if (box) return done('skipped', 0, box);
     const busy = findRunning(item.processes, commands);
     if (busy) return done('skipped', 0, `${busy} is running`);
     if (item.project) {
@@ -106,6 +108,8 @@ async function remove(item: Item, home: string, tools: Tools): Promise<Outcome> 
       const problem = await gitProblem(path);
       if (problem) return done('skipped', 0, problem);
     }
+    const locked = await lockProblem(path);
+    if (locked) return done('skipped', 0, locked);
     const last = await allowed();
     if (!last.ok) return done('skipped', 0, last.reason);
     size = now.bytes;

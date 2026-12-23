@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { lstat, readdir, realpath } from 'node:fs/promises';
+import { access, constants, lstat, readdir, realpath } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { inside } from './history.ts';
@@ -59,6 +59,22 @@ export function parseMounts(text: string): string[] {
 }
 
 const systemMounts = async (): Promise<string[]> => parseMounts((await promisify(execFile)('/sbin/mount')).stdout);
+
+/**
+ * Why removing this would stop halfway, if it would: a folder that is read-only
+ * or someone else's, or anything pinned with a lock or a special permission.
+ */
+export async function lockProblem(path: string): Promise<string | undefined> {
+  try {
+    await access(dirname(path), constants.W_OK | constants.X_OK);
+    const { stdout } = await promisify(execFile)('/usr/bin/find', [path,
+      '(', '-flags', '+uchg,schg,uappnd,sappnd', '-o', '-acl', '-o', '-type', 'd', '(', '!', '-perm', '-300', '-o', '!', '-user', String(process.getuid!()), ')', ')',
+      '-print', '-quit']);
+    return stdout ? 'part of it is locked or belongs to someone else' : undefined;
+  } catch {
+    return 'could not check whether part of it is locked';
+  }
+}
 
 /** The only gate to removal. Anything unexpected is a refusal. */
 export async function check(path: string, options: CheckOptions): Promise<Verdict> {

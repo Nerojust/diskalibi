@@ -42,7 +42,49 @@ export async function systemProcesses(): Promise<string[]> {
     // lsof reports an error when it cannot see some programs, but still lists the rest.
     run('/usr/sbin/lsof', ['-a', '-w', '-d', 'cwd', '-Fpn'], options).then(result => result.stdout, error => (error.killed ? '' : String(error.stdout ?? ''))),
   ]);
-  return parseProcesses(stdout, process.pid, folders);
+  const commands = parseProcesses(stdout, process.pid, folders);
+  return [...commands, ...await containerFolders(commands)];
+}
+
+/** Programs that run containers in the background. */
+const ENGINE = /^(\S*\/)?(com\.docker\.(backend|virtualization)|dockerd|colima|limactl|gvproxy|vfkit)( |$)|^\S*\/OrbStack\.app\//;
+/** Apps started outside a terminal may not know where these are installed. */
+const PLACES = ':/usr/local/bin:/opt/homebrew/bin';
+
+const runTool = async (tool: string, args: string[]): Promise<string> =>
+  (await promisify(execFile)(tool, args, { maxBuffer: 64_000_000, timeout: 10_000, killSignal: 'SIGKILL', env: { ...process.env, PATH: `${process.env.PATH ?? ''}${PLACES}` } })).stdout;
+
+/** Folders that running containers use, as "box:/path/". A program inside one cannot be seen from outside. */
+export async function containerFolders(commands: string[], run = runTool): Promise<string[]> {
+  const folders = new Set<string>();
+  let answered = false;
+  for (const tool of ['docker', 'podman']) {
+    let ids: string[];
+    try {
+      ids = (await run(tool, ['ps', '-q', '--no-trunc'])).split('\n').filter(Boolean);
+      answered = true;
+    } catch (error) {
+      if ((error as { killed?: boolean }).killed) return [UNKNOWN];
+      continue; // Not installed, or not started.
+    }
+    if (!ids.length) continue;
+    try {
+      const text = await run(tool, ['inspect', '--format', '{{range .Mounts}}{{println .Source}}{{end}}', ...ids]);
+      for (const line of text.split('\n')) if (line) folders.add(`box:${line.replace(/^\/host_mnt(?=\/)/, '')}/`);
+    } catch {
+      return [UNKNOWN];
+    }
+  }
+  return !answered && commands.some(command => ENGINE.test(command)) ? [UNKNOWN] : [...folders];
+}
+
+const plain = (text: string): string => text.normalize('NFC').toLowerCase();
+
+/** Whether a running container uses this folder, something in it, or a folder around it. */
+export function containerProblem(path: string, commands: string[]): string | undefined {
+  const own = plain(`${path}/`);
+  const used = commands.some(command => command.startsWith('box:') && (own.startsWith(plain(command.slice(4))) || plain(command.slice(4)).startsWith(own)));
+  return used ? 'a running container uses it' : undefined;
 }
 
 /**
@@ -52,7 +94,8 @@ export async function systemProcesses(): Promise<string[]> {
  */
 export async function projectProblem(project: string, home: string, commands: string[]): Promise<string | undefined> {
   if (commands.includes(UNKNOWN)) return 'could not check whether its project is running';
-  const plain = (text: string) => text.normalize('NFC').toLowerCase();
+  const box = containerProblem(project, commands);
+  if (box) return box;
   const lines = commands.map(plain);
   if (lines.some(line => line.includes(`${plain(project)}/`))) return 'its project is running';
   let above: string[] = [];
@@ -72,7 +115,7 @@ export async function projectProblem(project: string, home: string, commands: st
 export function findRunning(names: string[], commands: string[]): string | undefined {
   const name = names.find(candidate => {
     const pattern = new RegExp(`(^|[/ ])${candidate.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[/ ]|\\.app/)`, 'i');
-    return commands.some(command => !command.startsWith('cwd:') && pattern.test(command));
+    return commands.some(command => !/^(cwd|box):/.test(command) && pattern.test(command));
   });
   return name?.replace(/^org\..*\.|\.(sh|rb)$/g, '');
 }

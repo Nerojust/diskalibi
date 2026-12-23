@@ -2,10 +2,10 @@ import { execFile } from 'node:child_process';
 import { access, constants, lstat, readdir, realpath } from 'node:fs/promises';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
-import { check } from './guard.ts';
+import { check, lockProblem } from './guard.ts';
 import { inside } from './history.ts';
 import { findLeftovers } from './leftovers.ts';
-import { findRunning, projectProblem, systemProcesses } from './processes.ts';
+import { containerProblem, findRunning, projectProblem, systemProcesses } from './processes.ts';
 import { gitProblem, inspector, KINDS } from './projects.ts';
 import { RULES } from './rules.ts';
 import { measure, projectAge } from './scan.ts';
@@ -83,6 +83,8 @@ export async function plan(options: PlanOptions): Promise<Plan> {
     if (keep) return skip(name, keep, bytes);
     let changed = newest;
     let projectNewest: number | undefined;
+    const box = containerProblem(path, commands);
+    if (box) return skip(name, box, bytes);
     if (project) {
       const running = await projectProblem(project, home, commands);
       if (running) return skip(name, running, bytes);
@@ -99,6 +101,8 @@ export async function plan(options: PlanOptions): Promise<Plan> {
       review = true;
       cost = `Contains ${decide}. ${cost}`;
     }
+    const locked = await lockProblem(path);
+    if (locked) return skip(name, locked, bytes);
     const action: Action = command ? { type: 'command', argv: command } : { type: 'delete' };
     const verdict = await check(path, { home, within, mounts });
     if (!verdict.ok) return skip(name, verdict.reason, bytes);

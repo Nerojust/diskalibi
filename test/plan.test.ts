@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { chmod, link, mkdir, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { test } from 'node:test';
 import { plan, type PlanOptions } from '../src/plan.ts';
@@ -474,4 +474,40 @@ test('leaves projects alone when it cannot tell where programs are running', asy
   const { items, skipped } = await make(home, { running: async () => parseProcesses('80 1 node server.js', 70, '') });
   assert.deepEqual(items.map(item => item.ruleId), ['gradle']);
   assert.match(skipped[0]!.reason, /could not check/);
+});
+
+test('leaves alone anything that could only be deleted halfway', async t => {
+  const home = await tempHome(t);
+  for (const name of ['readonly', 'pinned', 'rules', 'fine']) await nodeProject(home, name, 'lib/sub/file');
+  const inside = (name: string) => join(home, name, 'node_modules/lib/sub');
+  await chmod(inside('readonly'), 0o555);
+  execFileSync('/usr/bin/chflags', ['uchg', join(inside('pinned'), 'file')]);
+  execFileSync('/bin/chmod', ['+a', 'everyone deny delete', join(inside('rules'), 'file')]);
+  const { items, skipped } = await make(home).finally(async () => {
+    await chmod(inside('readonly'), 0o755);
+    execFileSync('/usr/bin/chflags', ['nouchg', join(inside('pinned'), 'file')]);
+    execFileSync('/bin/chmod', ['-N', join(inside('rules'), 'file')]);
+  });
+  assert.deepEqual(items.map(item => item.name), ['node_modules: fine']);
+  assert.equal(skipped.filter(skip => /locked/.test(skip.reason)).length, 3);
+});
+
+test('files shared with a copy elsewhere are not promised as space', async t => {
+  const home = await tempHome(t);
+  await nodeProject(home, 'app', 'own/file');
+  await put(join(home, 'store/shared'), 3 * MB);
+  await link(join(home, 'store/shared'), join(home, 'app/node_modules/own/shared'));
+  await link(join(home, 'app/node_modules/own/file'), join(home, 'app/node_modules/own/twin'));
+  const [item] = (await make(home)).items;
+  assert.ok(item!.bytes >= 2 * MB && item!.bytes < 2.5 * MB, String(item!.bytes));
+});
+
+test('leaves alone what a running container uses', async t => {
+  const home = await tempHome(t);
+  for (const name of ['mono/a', 'b', 'c']) await nodeProject(home, name, 'x/y');
+  await put(join(home, '.gradle/caches/8.1/file'), 2 * MB);
+  const running = async () => [`box:${join(home, 'mono')}/`, `box:${join(home, 'b/src')}/`, `box:${join(home, '.gradle')}/`];
+  const { items, skipped } = await make(home, { running });
+  assert.deepEqual(items.map(item => item.name), ['node_modules: c']);
+  assert.ok(skipped.every(skip => /container/.test(skip.reason)));
 });

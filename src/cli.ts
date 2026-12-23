@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { execute, lastReceipt, type ExecuteOptions } from './execute.ts';
@@ -34,6 +35,7 @@ const HELP = `  diskalibi            Show what grew and what is biggest
   --trash              Move to the Trash instead of deleting permanently (or press t in the list)
   --rule <name>        Only this kind of item (repeat for more)
   --yes                Do not ask; needs --rule. Items that need your decision are never included
+  --version            Show the version, for bug reports
 
 Rules: `;
 
@@ -56,13 +58,17 @@ export async function main(argv: string[], given: Io): Promise<number> {
   try {
     parsed = parseArgs({
       args: argv, allowPositionals: true,
-      options: { all: { type: 'boolean' }, yes: { type: 'boolean' }, trash: { type: 'boolean' }, rule: { type: 'string', multiple: true }, help: { type: 'boolean', short: 'h' } },
+      options: { all: { type: 'boolean' }, yes: { type: 'boolean' }, trash: { type: 'boolean' }, rule: { type: 'string', multiple: true }, help: { type: 'boolean', short: 'h' }, version: { type: 'boolean' } },
     });
   } catch (error) {
     io.out((error as Error).message);
     return 2;
   }
   const { values, positionals } = parsed;
+  if (values.version) {
+    io.out(JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version);
+    return 0;
+  }
   const paint = painter(io.color ?? false);
   io.out(`${paint.bold('diskalibi')}: every file needs an alibi`);
   io.out(`${paint.dim('by Nerojust')}\n`);

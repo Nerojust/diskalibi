@@ -1,0 +1,28 @@
+name: Something went wrong
+description: A bug, or something diskalibi should not have offered
+body:
+  - type: markdown
+    attributes:
+      value: Please remove private folder names before posting. This page is public.
+  - type: input
+    attributes:
+      label: Version
+      description: What `diskalibi --version` says
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: System
+      description: For example, macOS 15.2 on Apple silicon, Node 24
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: checkboxes
+    attributes:
+      label: Data loss
+      options:
+        - label: Something was removed that should not have been

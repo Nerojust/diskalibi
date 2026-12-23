@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { findRunning, parseProcesses, projectProblem, systemProcesses } from '../src/processes.ts';
+import { containerFolders, findRunning, parseProcesses, projectProblem, systemProcesses } from '../src/processes.ts';
 
 test('leaves out itself and whatever started it', () => {
   const text = ' 1 0 /sbin/launchd\n 50 1 -zsh\n 60 50 npm exec diskalibi clean --rule gradle\n 70 60 node diskalibi clean --rule gradle\n 80 1 gradle build\n';
@@ -34,4 +34,29 @@ test('finds a project with an accented name, whatever the language settings', as
   const commands = await systemProcesses();
   assert.equal(await projectProblem(project, home, commands), 'its project is running');
   assert.equal(await projectProblem(project.normalize('NFD'), home, commands), 'its project is running');
+});
+
+test('asks Docker which folders its containers use', async () => {
+  const run = async (tool: string, args: string[]) => {
+    if (tool !== 'docker') throw Object.assign(new Error('none'), { code: 'ENOENT' });
+    return args[0] === 'ps' ? 'abc\n' : '/host_mnt/Users/a/app\n/Users/a/b\n/var/run/docker.sock\n\n';
+  };
+  assert.deepEqual(await containerFolders([], run), ['box:/Users/a/app/', 'box:/Users/a/b/', 'box:/var/run/docker.sock/']);
+});
+
+test('no container tool, or none running, means no containers', async () => {
+  const missing = async () => { throw Object.assign(new Error('none'), { code: 'ENOENT' }); };
+  const stopped = async () => { throw Object.assign(new Error('Cannot connect to the Docker daemon'), { code: 1 }); };
+  assert.deepEqual(await containerFolders(['node x'], missing), []);
+  assert.deepEqual(await containerFolders(['node x'], stopped), []);
+});
+
+test('containers that cannot be asked about count as unknown', async () => {
+  const stopped = async () => { throw Object.assign(new Error('Cannot connect'), { code: 1 }); };
+  const slow = async () => { throw Object.assign(new Error('timed out'), { killed: true }); };
+  const engine = '/Applications/Docker.app/Contents/MacOS/com.docker.backend services';
+  assert.deepEqual(await containerFolders([engine], stopped), ['cwd:?']);
+  assert.deepEqual(await containerFolders([`grep ${engine}`, 'zsh -c /usr/bin/dockerd x'], stopped), [], 'a mention is not the program');
+  assert.deepEqual(await containerFolders([], slow), ['cwd:?']);
+  assert.deepEqual(await containerFolders([], async (_, args) => { if (args[0] === 'ps') return 'abc'; throw new Error('inspect failed'); }), ['cwd:?']);
 });

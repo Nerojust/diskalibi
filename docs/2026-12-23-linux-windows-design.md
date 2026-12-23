@@ -1,6 +1,6 @@
 # diskalibi on Linux, then Windows: design
 
-Status: draft, awaiting approval. Updated after a gap analysis (see the end). Items marked **(my call)** are open to change.
+Status: approved 23 Dec 2026. Updated after a gap analysis (see the end). Items marked **(my call)** are open to change.
 
 ## Why
 diskalibi 0.1.1 works only on Macs. The owner wants it on Linux first, then Windows, without weakening the promise that nothing important is deleted by mistake.
