@@ -2,16 +2,17 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { execute, lastReceipt, type ExecuteOptions } from './execute.ts';
-import { compare, dataDir, estimateGrowth, inside, loadScans, pickBaseline, saveScan } from './history.ts';
+import { compare, estimateGrowth, inside, loadScans, pickBaseline, saveScan } from './history.ts';
 import { plan, type PlanOptions } from './plan.ts';
 import { KINDS } from './projects.ts';
-import { RULES } from './rules.ts';
+import { thisPlatform, type Platform } from './platform.ts';
 import { scan } from './scan.ts';
 import type { Growth, Item, Plan, Receipt } from './types.ts';
 import { bar, clear, count, painter, size, total } from './ui.ts';
 
 export type Io = {
   home: string;
+  platform?: Platform;
   out: (line: string) => void;
   /** Missing when nobody is at the keyboard. */
   ask?: (question: string) => Promise<string>;
@@ -39,8 +40,8 @@ const HELP = `  diskalibi            Show what grew and what is biggest
 
 Rules: `;
 
-const REVIEW_ONLY = ['app-caches', 'app-leftovers', 'installers', 'large-files', ...RULES.filter(rule => rule.review).map(rule => rule.id)];
-const RULE_IDS = [...new Set([...RULES, ...KINDS].map(rule => rule.id).concat(REVIEW_ONLY))];
+const reviewOnly = ({ rules }: Platform): string[] => ['app-caches', 'app-leftovers', 'installers', 'large-files', ...rules.filter(rule => rule.review).map(rule => rule.id)];
+const ruleIds = (platform: Platform): string[] => [...new Set([...platform.rules, ...KINDS].map(rule => rule.id).concat(reviewOnly(platform)))];
 
 const DAY = 86_400_000;
 
@@ -69,11 +70,18 @@ export async function main(argv: string[], given: Io): Promise<number> {
     io.out(JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version);
     return 0;
   }
+  let platform: Platform;
+  try {
+    platform = io.platform ??= thisPlatform();
+  } catch (error) {
+    io.out((error as Error).message);
+    return 2;
+  }
   const paint = painter(io.color ?? false);
   io.out(`${paint.bold('diskalibi')}: every file needs an alibi`);
   io.out(`${paint.dim('by Nerojust')}\n`);
   if (values.help) {
-    io.out(HELP + RULE_IDS.join(', '));
+    io.out(HELP + ruleIds(platform).join(', '));
     return 0;
   }
   if ((io.uid ?? process.getuid?.()) === 0) {
@@ -82,7 +90,7 @@ export async function main(argv: string[], given: Io): Promise<number> {
   }
   const [command = 'why', ...extra] = positionals;
   if (!['why', 'clean', 'receipt'].includes(command) || extra.length) {
-    io.out(`Unknown command: ${positionals.join(' ')}\n\n${HELP}${RULE_IDS.join(', ')}`);
+    io.out(`Unknown command: ${positionals.join(' ')}\n\n${HELP}${ruleIds(platform).join(', ')}`);
     return 2;
   }
   if (command !== 'clean' && (values.yes || values.rule || values.trash)) {
@@ -90,7 +98,7 @@ export async function main(argv: string[], given: Io): Promise<number> {
     return 2;
   }
   if (command === 'receipt') {
-    const receipt = await lastReceipt(io.home);
+    const receipt = await lastReceipt(io.home, platform);
     if (receipt) printReceipt(receipt, io);
     else io.out('No cleanup yet. Start with: diskalibi clean');
     return 0;
@@ -103,16 +111,17 @@ const PERSONAL = 'Desktop, Documents, Downloads, Movies and Music';
 const isYes = (answer: string): boolean => /^y(es)?$/i.test(answer.trim());
 
 async function clean({ all, yes, trash, only }: { all: boolean; yes: boolean; trash: boolean; only: string[] }, io: Io): Promise<number> {
-  const unknown = only.find(id => !RULE_IDS.includes(id));
+  const { platform = thisPlatform() } = io;
+  const unknown = only.find(id => !ruleIds(platform).includes(id));
   if (unknown !== undefined) {
-    io.out(`Unknown rule: ${unknown}\nRules: ${RULE_IDS.join(', ')}`);
+    io.out(`Unknown rule: ${unknown}\nRules: ${ruleIds(platform).join(', ')}`);
     return 2;
   }
   if (yes && !only.length) {
     io.out('--yes needs at least one --rule, so nothing is removed by surprise.');
     return 2;
   }
-  const review = yes && only.find(id => REVIEW_ONLY.includes(id));
+  const review = yes && only.find(id => reviewOnly(platform).includes(id));
   if (review) {
     io.out(`${review} needs your decision, so it cannot be used with --yes.`);
     return 2;
@@ -121,7 +130,7 @@ async function clean({ all, yes, trash, only }: { all: boolean; yes: boolean; tr
   if (!all && !yes && io.ask) {
     all = isYes(await io.ask(`Also search ${PERSONAL}? macOS may ask you to allow it. (y/N) `));
   }
-  const found = await plan({ home: io.home, all, signal: io.signal, progress: io.progress, ...io.overrides?.plan });
+  const found = await plan({ home: io.home, platform, all, signal: io.signal, progress: io.progress, ...io.overrides?.plan });
   if (io.signal?.aborted) return stopped(io);
   const paint = painter(io.color ?? false);
   const items = only.length ? found.items.filter(item => only.includes(item.ruleId)) : found.items;
@@ -170,7 +179,7 @@ async function clean({ all, yes, trash, only }: { all: boolean; yes: boolean; tr
     io.out('Nothing matched, so nothing was removed.');
     return 0;
   }
-  const receipt = await execute(chosen, { home: io.home, signal: io.signal, progress: io.progress, ...io.overrides?.execute });
+  const receipt = await execute(chosen, { home: io.home, platform, signal: io.signal, progress: io.progress, ...io.overrides?.execute });
   io.out('');
   printReceipt(receipt, io);
   if (io.signal?.aborted) return 130;
@@ -234,10 +243,11 @@ function printReceipt(receipt: Receipt, io: Io): void {
 }
 
 async function why(all: boolean, io: Io): Promise<number> {
-  const dir = join(dataDir(io.home), 'scans');
+  const { platform = thisPlatform() } = io;
+  const dir = join(platform.dataDir(io.home), 'scans');
   const history = await loadScans(dir);
   const now = await scan({
-    home: io.home, all, signal: io.signal,
+    home: io.home, platform, all, signal: io.signal,
     onProgress: files => io.progress?.(`Scanning... ${files.toLocaleString('en')} files`),
   });
   io.progress?.('');

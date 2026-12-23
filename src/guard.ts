@@ -3,28 +3,22 @@ import { access, constants, lstat, readdir, realpath } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { inside } from './history.ts';
+import { thisPlatform, type Platform } from './platform.ts';
 import { buildFolderKind } from './projects.ts';
-import { deviceOfPath, PRIVATE } from './scan.ts';
+import { deviceOfPath } from './scan.ts';
 import type { Identity } from './types.ts';
 
 export type Verdict = { ok: true; identity: Identity } | { ok: false; reason: string };
 
 export type CheckOptions = {
   home: string;
+  platform?: Platform;
   /** The location the item was found in. It must still be there. */
   within: string;
   expect?: Identity;
   deviceOf?: (path: string) => Promise<number>;
   mounts?: () => Promise<string[]>;
 };
-
-/** Personal folders where only a single file or a build folder may be removed. */
-const PERSONAL = ['Desktop', 'Documents', 'Downloads', 'Movies', 'Music'];
-const NEVER = [
-  ...PRIVATE.filter(name => !PERSONAL.includes(name)),
-  '.ssh', '.gnupg', '.aws', '.kube', 'Library/Keychains', 'Library/Photos', 'Library/Application Support/MobileSync',
-  'Music/Music', 'Music/iTunes', 'Movies/TV',
-];
 
 /** Removing something here would remove it from other devices, and perhaps other people. */
 const CLOUD = /^(dropbox|onedrive|google ?drive|my drive|icloud ?drive|nextcloud|owncloud|pcloud ?drive|synology ?drive|proton ?drive|yandex\.disk|creative cloud files|box sync|megasync)( .*)?$|(^| )dropbox( |$)/i;
@@ -58,8 +52,6 @@ export function parseMounts(text: string): string[] {
   });
 }
 
-const systemMounts = async (): Promise<string[]> => parseMounts((await promisify(execFile)('/sbin/mount')).stdout);
-
 /**
  * Why removing this would stop halfway, if it would: a folder that is read-only
  * or someone else's, or anything pinned with a lock or a special permission.
@@ -90,7 +82,7 @@ export async function check(path: string, options: CheckOptions): Promise<Verdic
 const no = (reason: string): Verdict => ({ ok: false, reason });
 
 async function decide(path: string, options: CheckOptions): Promise<Verdict> {
-  const { expect, deviceOf = deviceOfPath, mounts = systemMounts } = options;
+  const { platform = thisPlatform(), expect, deviceOf = deviceOfPath, mounts = platform.mounts } = options;
   const info = await lstat(path);
   if (info.isSymbolicLink()) return no('it is a link');
   if (!info.isDirectory() && !info.isFile()) return no('it is not a file or folder');
@@ -100,15 +92,15 @@ async function decide(path: string, options: CheckOptions): Promise<Verdict> {
   const has = (child: string, parent: string) => inside(child.toLowerCase(), parent.toLowerCase());
   if (!has(real, within)) return no('it is outside its expected location');
   if (!has(real, home) || has(home, real)) return no('it is not inside your home folder');
-  if (dirname(real).toLowerCase() === join(home, 'Library').toLowerCase()) return no('it is a system area');
-  for (const name of NEVER) {
+  if (platform.systemArea && dirname(real).toLowerCase() === join(home, platform.systemArea).toLowerCase()) return no('it is a system area');
+  for (const name of platform.never) {
     const blocked = join(home, name);
     if (has(real, blocked) || has(blocked, real)) return no('it holds personal data');
   }
   if (await isSynced(real, home)) return no('it is in a cloud-synced folder');
   if (LIBRARY.test(real)) return no('it is a library or virtual machine');
   if (dirname(real).split('/').some(isPackage)) return no('it is part of an app or library');
-  for (const name of PERSONAL) {
+  for (const name of platform.personal) {
     const personal = join(home, name);
     if (has(personal, real)) return no('it holds personal data');
     if (!has(real, personal)) continue;

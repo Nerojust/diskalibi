@@ -3,9 +3,9 @@ import { appendFile, lstat, mkdir, readFile, realpath, rename, rm, statfs, write
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { promisify } from 'node:util';
-import { check, lockProblem } from './guard.ts';
-import { dataDir } from './history.ts';
-import { containerProblem, findRunning, NO_ANSWER, projectProblem, systemProcesses } from './processes.ts';
+import { check } from './guard.ts';
+import { containerProblem, findRunning, NO_ANSWER, projectProblem } from './processes.ts';
+import { thisPlatform, type Platform } from './platform.ts';
 import { gitProblem } from './projects.ts';
 import { measure, projectAge } from './scan.ts';
 import type { Item, Outcome, Receipt } from './types.ts';
@@ -25,26 +25,27 @@ export type Tools = {
 
 export type ExecuteOptions = {
   home: string;
+  platform?: Platform;
   tools?: Partial<Tools>;
   signal?: AbortSignal;
   settleMs?: number;
   progress?: (text: string) => void;
 };
 
-const systemTools = (home: string): Tools => ({
-  trash: async path => { await run('/usr/bin/trash', [path]); },
+const systemTools = (home: string, platform: Platform): Tools => ({
+  trash: platform.trash ?? (async () => { throw new Error('this computer has no Trash'); }),
   run: async ([command, ...args]) => { await run(command!, args, { cwd: home, env: { ...process.env, HOME: home }, maxBuffer: 64_000_000 }); },
   free: async () => { const space = await statfs(home); return space.bavail * space.bsize; },
-  running: systemProcesses,
-  snapshots: async () => (await run('/usr/bin/tmutil', ['listlocalsnapshots', '/System/Volumes/Data'])).stdout.split('\n').filter(line => line.startsWith('com.')).length,
+  running: platform.running,
+  snapshots: platform.snapshots,
 });
 
 const sizeNow = async (path: string): Promise<number> => measure(path).then(result => result.bytes, () => 0);
 const isGone = async (path: string): Promise<boolean> => lstat(path).then(() => false, error => error.code === 'ENOENT');
 
 export async function execute(items: Item[], options: ExecuteOptions): Promise<Receipt> {
-  const { home, signal, settleMs = 1000, progress } = options;
-  const tools = { ...systemTools(home), ...options.tools };
+  const { home, platform = thisPlatform(), signal, settleMs = 1000, progress } = options;
+  const tools = { ...systemTools(home, platform), ...options.tools };
   // Waiting for a Docker that does not answer takes seconds, so do it once.
   const { running } = tools;
   let stuck: string[] | undefined;
@@ -54,7 +55,7 @@ export async function execute(items: Item[], options: ExecuteOptions): Promise<R
     if (commands.includes(NO_ANSWER)) stuck = commands;
     return commands;
   };
-  const data = dataDir(home);
+  const data = platform.dataDir(home);
   // On a full disk nothing can be written, and that is when cleaning matters most.
   let saved = true;
   const save = (work: Promise<unknown>) => work.then(() => {}, () => { saved = false; });
@@ -68,7 +69,7 @@ export async function execute(items: Item[], options: ExecuteOptions): Promise<R
     if (!signal?.aborted) await log({ result: 'starting', path: item.path });
     const outcome: Outcome = signal?.aborted
       ? { path: item.path, ruleId: item.ruleId, bytes: 0, result: 'skipped', reason: 'you stopped the cleanup' }
-      : await remove(item, home, tools, signal);
+      : await remove(item, home, platform, tools, signal);
     outcomes.push(outcome);
     await log(outcome);
   }
@@ -92,11 +93,11 @@ export async function execute(items: Item[], options: ExecuteOptions): Promise<R
   return receipt;
 }
 
-async function remove(item: Item, home: string, tools: Tools, signal?: AbortSignal): Promise<Outcome> {
+async function remove(item: Item, home: string, platform: Platform, tools: Tools, signal?: AbortSignal): Promise<Outcome> {
   const { path, ruleId, action, within, identity } = item;
   const done = (result: Outcome['result'], bytes: number, reason?: string): Outcome => ({ path, ruleId, bytes, result, ...(reason && { reason }) });
   if (!item.selected) return done('skipped', 0, 'it was not selected');
-  const allowed = () => check(path, { home, within, expect: identity, mounts: tools.mounts });
+  const allowed = () => check(path, { home, platform, within, expect: identity, mounts: tools.mounts });
   let size: number;
   const first = await allowed();
   if (!first.ok) return done('skipped', 0, first.reason);
@@ -117,7 +118,7 @@ async function remove(item: Item, home: string, tools: Tools, signal?: AbortSign
       const problem = await gitProblem(path);
       if (problem) return done('skipped', 0, problem);
     }
-    const locked = await lockProblem(path);
+    const locked = await platform.lockProblem(path);
     if (locked) return done('skipped', 0, locked);
     const last = await allowed();
     if (!last.ok) return done('skipped', 0, last.reason);
@@ -154,9 +155,9 @@ async function settledFree(free: () => Promise<number>, enough: number, ms: numb
   return last;
 }
 
-export async function lastReceipt(home: string): Promise<Receipt | undefined> {
+export async function lastReceipt(home: string, platform = thisPlatform()): Promise<Receipt | undefined> {
   try {
-    const receipt = JSON.parse(await readFile(join(dataDir(home), 'receipt.json'), 'utf8')) as Receipt;
+    const receipt = JSON.parse(await readFile(join(platform.dataDir(home), 'receipt.json'), 'utf8')) as Receipt;
     const numbers = [receipt.at, receipt.expected, receipt.freed, receipt.inTrash].every(Number.isFinite);
     return numbers && Array.isArray(receipt.notes) && receipt.outcomes.every(outcome => typeof outcome.path === 'string') ? receipt : undefined;
   } catch {

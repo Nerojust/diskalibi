@@ -2,12 +2,12 @@ import { execFile } from 'node:child_process';
 import { access, constants, lstat, readdir, realpath } from 'node:fs/promises';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
-import { check, lockProblem } from './guard.ts';
+import { check } from './guard.ts';
 import { inside } from './history.ts';
 import { findLeftovers } from './leftovers.ts';
-import { containerProblem, findRunning, projectProblem, systemProcesses } from './processes.ts';
+import { containerProblem, findRunning, projectProblem } from './processes.ts';
+import { thisPlatform, type Platform } from './platform.ts';
 import { gitProblem, inspector, KINDS } from './projects.ts';
-import { RULES } from './rules.ts';
 import { measure, projectAge } from './scan.ts';
 import { LIMITS, sweep } from './sweep.ts';
 import type { Action, Item, Limits, Plan, Rule } from './types.ts';
@@ -15,11 +15,10 @@ import type { Action, Item, Limits, Plan, Rule } from './types.ts';
 const DAY = 86_400_000;
 const UNUSED_DAYS = 14;
 const SMALLEST = 1_000_000;
-/** JetBrains keeps your edit history here, and Poetry your environments. */
-const REAL_DATA = new Set(['JetBrains', 'pypoetry']);
 
 export type PlanOptions = {
   home: string;
+  platform?: Platform;
   rules?: Rule[];
   all?: boolean;
   now?: number;
@@ -54,7 +53,7 @@ async function onPath(name: string): Promise<boolean> {
 }
 
 export async function plan(options: PlanOptions): Promise<Plan> {
-  const { rules = RULES, all = false, now = Date.now(), signal, progress, running = systemProcesses, hasTool = onPath, viaNpx = process.env.npm_command === 'exec', mounts } = options;
+  const { platform = thisPlatform(), rules = platform.rules, all = false, now = Date.now(), signal, progress, running = platform.running, hasTool = onPath, viaNpx = process.env.npm_command === 'exec', mounts } = options;
   const limits = { ...LIMITS, ...options.limits };
   const home = await realpath(options.home);
   const items: Item[] = [];
@@ -101,10 +100,10 @@ export async function plan(options: PlanOptions): Promise<Plan> {
       review = true;
       cost = `Contains ${decide}. ${cost}`;
     }
-    const locked = await lockProblem(path);
+    const locked = await platform.lockProblem(path);
     if (locked) return skip(name, locked, bytes);
     const action: Action = command ? { type: 'command', argv: command } : { type: 'delete' };
-    const verdict = await check(path, { home, within, mounts });
+    const verdict = await check(path, { home, platform, within, mounts });
     if (!verdict.ok) return skip(name, verdict.reason, bytes);
     items.push({ ruleId, name, path, within, bytes, why, cost, action, identity: verdict.identity, newest, processes, selected: false, review, project, projectNewest });
   }
@@ -138,7 +137,7 @@ export async function plan(options: PlanOptions): Promise<Plan> {
   }
 
   progress?.('Looking for leftovers from removed apps...');
-  const leftovers = new Set(await findLeftovers({ home, installedIds: options.installedIds }));
+  const leftovers = new Set(platform.hasLeftovers ? await findLeftovers({ home, installedIds: options.installedIds }) : []);
   for (const path of leftovers) {
     await add({
       ruleId: 'app-leftovers', name: `Leftovers: ${basename(path)}`, path, within: dirname(path), review: true,
@@ -146,10 +145,10 @@ export async function plan(options: PlanOptions): Promise<Plan> {
     }).catch(() => {});
   }
 
-  const caches = join(home, 'Library/Caches');
+  const caches = platform.caches(home);
   for (const path of await folders(caches)) {
     const claimed = rules.some(rule => inside(join(home, rule.path), path) || inside(path, join(home, rule.path)));
-    if (claimed || leftovers.has(path) || basename(path).startsWith('com.apple.') || REAL_DATA.has(basename(path))) continue;
+    if (claimed || leftovers.has(path) || basename(path).startsWith('com.apple.') || platform.realData.has(basename(path))) continue;
     await add({
       ruleId: 'app-caches', name: `App cache: ${basename(path)}`, path, within: caches, smallest: limits.cache, review: true,
       why: 'Apps usually recreate what they store here', cost: 'The app may be slower at first; some apps keep real data here, so check you know this one',
@@ -157,7 +156,7 @@ export async function plan(options: PlanOptions): Promise<Plan> {
   }
 
   progress?.('Searching for projects and forgotten files...');
-  const found = await sweep({ home, all, now, limits, signal });
+  const found = await sweep({ home, platform, all, now, limits, signal });
   for (const { ruleId, name, path } of found.projects) {
     const project = dirname(path);
     const kind = KINDS.find(candidate => candidate.id === ruleId)!;

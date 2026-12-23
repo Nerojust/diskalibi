@@ -1,33 +1,32 @@
 import { lstat, readdir, realpath } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { hasCloudMarker, isCloud, isPackage } from './guard.ts';
+import { thisPlatform, type Platform } from './platform.ts';
 import { buildFolderKind, KINDS } from './projects.ts';
-import { lastChange, PRIVATE } from './scan.ts';
+import { lastChange } from './scan.ts';
 import type { Limits } from './types.ts';
 
 const DAY = 86_400_000;
-const INSTALLERS = new Set(['.dmg', '.pkg', '.iso', '.xip', '.ipsw']);
-const NEVER = new Set(['Library', ...PRIVATE.filter(name => name === 'Pictures'), 'Music/Music', 'Music/iTunes', 'Movies/TV']);
 const FOLDERS = new Set(KINDS.map(kind => kind.folder));
 
 export const LIMITS: Limits = { large: 500_000_000, installer: 50_000_000, cache: 50_000_000 };
 
 export type Found = { ruleId: string; name: string; path: string };
-export type SweepOptions = { home: string; all?: boolean; now?: number; limits?: Partial<Limits>; signal?: AbortSignal };
+export type SweepOptions = { home: string; platform?: Platform; all?: boolean; now?: number; limits?: Partial<Limits>; signal?: AbortSignal };
 
 /** Looks through the home folder for build folders and forgotten files. */
 export async function sweep(options: SweepOptions): Promise<{ projects: Found[]; files: Found[]; blocked: string[] }> {
-  const { all = false, now = Date.now(), signal } = options;
+  const { platform = thisPlatform(), all = false, now = Date.now(), signal } = options;
   const limits = { ...LIMITS, ...options.limits };
   const home = await realpath(options.home);
   const { dev } = await lstat(home);
-  const avoid = new Set([...NEVER, ...(all ? [] : PRIVATE)].map(name => join(home, name)));
+  const avoid = new Set([...platform.unsearched, ...(all ? [] : platform.private)].map(name => join(home, name)));
   const projects: Found[] = [];
   const files: Found[] = [];
   const blocked: string[] = [];
 
   async function visitFile(path: string): Promise<void> {
-    const installer = INSTALLERS.has(extname(path).toLowerCase());
+    const installer = platform.installers.has(extname(path).toLowerCase());
     const info = await lstat(path);
     const bytes = info.blocks * 512;
     const days = (now - lastChange(info)) / DAY;

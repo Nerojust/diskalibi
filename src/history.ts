@@ -6,8 +6,6 @@ const DAY = 86_400_000;
 const KEEP = 30;
 const WORTH_REPORTING = 100_000_000;
 
-export const dataDir = (home: string): string => join(home, 'Library/Application Support/diskalibi');
-
 /** One scan is kept per day, so 30 files cover 30 days however often it runs. */
 export async function saveScan(dir: string, scan: Scan): Promise<void> {
   await mkdir(dir, { recursive: true, mode: 0o700 });
