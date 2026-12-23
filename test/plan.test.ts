@@ -129,3 +129,17 @@ test('old large files, installers and app caches are offered for review only', a
     assert.deepEqual(item.action, { type: 'trash' });
   }
 });
+
+test('leftovers from removed apps are offered for review only', async t => {
+  const home = await tempHome(t);
+  await put(join(home, 'Library/Application Support/com.gone.app/file'), 2 * MB);
+  await put(join(home, 'Library/Application Support/com.recent.app/file'), 2 * MB);
+  await age(join(home, 'Library'), 30);
+  await age(join(home, 'Library/Application Support/com.recent.app/file'), 1);
+  const { items } = await make(home, { installedIds: async () => ['com.other.app'] });
+  assert.deepEqual(items.map(item => basename(item.path)), ['com.gone.app']);
+  assert.equal(items[0]!.ruleId, 'app-leftovers');
+  assert.equal(items[0]!.selected, false);
+  assert.equal(items[0]!.review, true);
+  assert.deepEqual(items[0]!.action, { type: 'trash' });
+});

@@ -4,9 +4,10 @@ import { basename, delimiter, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { check } from './guard.ts';
 import { inside } from './history.ts';
+import { findLeftovers } from './leftovers.ts';
 import { KINDS } from './projects.ts';
 import { RULES } from './rules.ts';
-import { scan } from './scan.ts';
+import { measure } from './scan.ts';
 import { LIMITS, sweep } from './sweep.ts';
 import type { Action, Item, Limits, Plan, Rule } from './types.ts';
 
@@ -54,14 +55,6 @@ async function onPath(name: string): Promise<boolean> {
 function isRunning(name: string, commands: string[]): boolean {
   const pattern = new RegExp(`(^|[/ ])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[/ ])`, 'i');
   return commands.some(command => pattern.test(command));
-}
-
-async function measure(path: string, options: { signal?: AbortSignal; ignore?: Set<string> } = {}) {
-  const info = await lstat(path);
-  if (info.isFile()) return { bytes: info.blocks * 512, newest: Math.max(info.mtimeMs, info.birthtimeMs), complete: true };
-  const result = await scan({ home: path, all: true, ...options });
-  const top = result.folders[result.root]!;
-  return { ...top, complete: top.complete && result.complete };
 }
 
 export async function plan(options: PlanOptions): Promise<Plan> {
@@ -121,10 +114,19 @@ export async function plan(options: PlanOptions): Promise<Plan> {
     }
   }
 
+  progress?.('Looking for leftovers from removed apps...');
+  const leftovers = new Set(await findLeftovers({ home, installedIds: options.installedIds }));
+  for (const path of leftovers) {
+    await add({
+      ruleId: 'app-leftovers', name: `Leftovers: ${basename(path)}`, path, within: dirname(path), review: true,
+      why: 'No app with this ID was found on this Mac', cost: 'Settings and data for that app, if you reinstall it', action: { type: 'trash' },
+    }).catch(() => {});
+  }
+
   const caches = join(home, 'Library/Caches');
   for (const path of await folders(caches)) {
     const claimed = rules.some(rule => inside(join(home, rule.path), path) || inside(path, join(home, rule.path)));
-    if (claimed || basename(path).startsWith('com.apple.')) continue;
+    if (claimed || leftovers.has(path) || basename(path).startsWith('com.apple.')) continue;
     await add({
       ruleId: 'app-caches', name: `App cache: ${basename(path)}`, path, within: caches, smallest: limits.cache, review: true,
       why: 'Apps are meant to recreate anything stored here', cost: 'The app may be slower at first', action: { type: 'trash' },

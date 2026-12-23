@@ -120,3 +120,12 @@ export async function scan(options: ScanOptions): Promise<Scan> {
     folders, skipped, complete: !signal?.aborted,
   };
 }
+
+/** Size and age of one file or folder. */
+export async function measure(path: string, options: { signal?: AbortSignal; ignore?: Set<string> } = {}) {
+  const info = await lstat(path);
+  if (info.isFile()) return { bytes: info.blocks * 512, newest: Math.max(info.mtimeMs, info.birthtimeMs), complete: true };
+  const result = await scan({ home: path, all: true, ...options });
+  const top = result.folders[result.root]!;
+  return { ...top, complete: top.complete && result.complete };
+}

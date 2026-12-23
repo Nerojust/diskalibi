@@ -1,8 +1,12 @@
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
+import { execute, lastReceipt, type ExecuteOptions } from './execute.ts';
 import { compare, dataDir, estimateGrowth, inside, loadScans, pickBaseline, saveScan } from './history.ts';
+import { plan, type PlanOptions } from './plan.ts';
+import { KINDS } from './projects.ts';
+import { RULES } from './rules.ts';
 import { scan } from './scan.ts';
-import type { Growth } from './types.ts';
+import type { Growth, Item, Plan, Receipt } from './types.ts';
 
 export type Io = {
   home: string;
@@ -11,12 +15,23 @@ export type Io = {
   ask?: (question: string) => Promise<string>;
   progress?: (text: string) => void;
   signal?: AbortSignal;
+  overrides?: { plan?: Partial<PlanOptions>; execute?: Partial<ExecuteOptions> };
 };
 
 const HELP = `diskalibi: every file needs an alibi
 
   diskalibi            Show what grew and what is biggest
-  diskalibi --all      Include Desktop, Documents, Downloads and other private folders`;
+  diskalibi clean      Sweep for everything you could remove, then ask
+  diskalibi receipt    Show what the last cleanup really freed
+
+  --all                Include Desktop, Documents, Downloads and other private folders
+  --rule <name>        Only this kind of item (repeat for more)
+  --yes                Do not ask; needs --rule. Items that need your decision are never included
+
+Rules: `;
+
+const REVIEW_ONLY = ['app-caches', 'app-leftovers', 'installers', 'large-files', ...RULES.filter(rule => rule.review).map(rule => rule.id)];
+const RULE_IDS = [...new Set([...RULES, ...KINDS].map(rule => rule.id).concat(REVIEW_ONLY))];
 
 const DAY = 86_400_000;
 
@@ -28,7 +43,7 @@ const date = (time: number): string => new Date(time).toLocaleDateString('en-GB'
 /** File names can contain terminal control codes; never print them raw. */
 export function show(path: string, home: string): string {
   const short = inside(path, home) ? `~${path.slice(home.length)}` : path;
-  return short.replace(/\p{Cc}|\p{Cf}/gu, '?');
+  return clear(short);
 }
 
 export async function main(argv: string[], io: Io): Promise<number> {
@@ -36,7 +51,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
   try {
     parsed = parseArgs({
       args: argv, allowPositionals: true,
-      options: { all: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
+      options: { all: { type: 'boolean' }, yes: { type: 'boolean' }, rule: { type: 'string', multiple: true }, help: { type: 'boolean', short: 'h' } },
     });
   } catch (error) {
     io.out((error as Error).message);
@@ -44,15 +59,122 @@ export async function main(argv: string[], io: Io): Promise<number> {
   }
   const { values, positionals } = parsed;
   if (values.help) {
-    io.out(HELP);
+    io.out(HELP + RULE_IDS.join(', '));
     return 0;
   }
   const [command = 'why', ...extra] = positionals;
-  if (command !== 'why' || extra.length) {
-    io.out(`Unknown command: ${positionals.join(' ')}\n\n${HELP}`);
+  if (!['why', 'clean', 'receipt'].includes(command) || extra.length) {
+    io.out(`Unknown command: ${positionals.join(' ')}\n\n${HELP}${RULE_IDS.join(', ')}`);
     return 2;
   }
+  if (command !== 'clean' && (values.yes || values.rule)) {
+    io.out('--yes and --rule only work with: diskalibi clean');
+    return 2;
+  }
+  if (command === 'receipt') {
+    const receipt = await lastReceipt(io.home);
+    if (receipt) printReceipt(receipt, io);
+    else io.out('No cleanup yet. Start with: diskalibi clean');
+    return 0;
+  }
+  if (command === 'clean') return clean({ all: values.all ?? false, yes: values.yes ?? false, only: values.rule ?? [] }, io);
   return why(values.all ?? false, io);
+}
+
+async function clean({ all, yes, only }: { all: boolean; yes: boolean; only: string[] }, io: Io): Promise<number> {
+  const unknown = only.find(id => !RULE_IDS.includes(id));
+  if (unknown !== undefined) {
+    io.out(`Unknown rule: ${unknown}\nRules: ${RULE_IDS.join(', ')}`);
+    return 2;
+  }
+  if (yes && !only.length) {
+    io.out('--yes needs at least one --rule, so nothing is removed by surprise.');
+    return 2;
+  }
+  const review = yes && only.find(id => REVIEW_ONLY.includes(id));
+  if (review) {
+    io.out(`${review} needs your decision, so it cannot be used with --yes.`);
+    return 2;
+  }
+
+  const found = await plan({ home: io.home, all, signal: io.signal, progress: io.progress, ...io.overrides?.plan });
+  if (io.signal?.aborted) {
+    io.out('Stopped. Nothing was removed.');
+    return 130;
+  }
+  const items = only.length ? found.items.filter(item => only.includes(item.ruleId)) : found.items;
+  printPlan(items, found.skipped, io);
+  if (!all) io.out('\nDesktop, Documents, Downloads and other private folders were not searched. Add --all to include them.');
+  if (!items.length) return 0;
+
+  if (!yes) {
+    if (!io.ask) {
+      io.out('\nNothing was removed. Run this in a terminal to choose, or use --yes with --rule.');
+      return 2;
+    }
+    for (;;) {
+      const ticked = items.filter(item => item.selected);
+      const answer = (await io.ask(`\nNothing has been removed. ${ticked.length} ticked, ${size(total(ticked))}.\nType a number to tick or untick it, or continue? (y/N) `)).trim().toLowerCase();
+      const item = /^\d+$/.test(answer) ? items[Number(answer) - 1] : undefined;
+      if (item) {
+        item.selected = !item.selected;
+        io.out(line(item, Number(answer) - 1));
+      } else if (/^\d+$/.test(answer)) {
+        io.out(`There is no item ${answer}.`);
+      } else if (answer === 'y' || answer === 'yes') {
+        break;
+      } else {
+        io.out('Nothing was removed.');
+        return 0;
+      }
+    }
+  }
+  const chosen = items.filter(item => item.selected);
+  if (!chosen.length) {
+    io.out('Nothing was ticked, so nothing was removed.');
+    return 0;
+  }
+  const receipt = await execute(chosen, { home: io.home, signal: io.signal, progress: io.progress, ...io.overrides?.execute });
+  io.out('');
+  printReceipt(receipt, io);
+  if (io.signal?.aborted) return 130;
+  return receipt.outcomes.some(outcome => outcome.result === 'failed') ? 1 : 0;
+}
+
+const total = (items: Item[]): number => items.reduce((sum, item) => sum + item.bytes, 0);
+
+const clear = (text: string): string => text.replace(/\p{Cc}|\p{Cf}/gu, '?');
+
+function line(item: Item, index: number): string {
+  const amount = `${item.upTo ? 'up to ' : ''}${size(item.bytes)}`;
+  return `${String(index + 1).padStart(3)} [${item.selected ? 'x' : ' '}] ${amount.padEnd(14)} ${clear(item.name)}`;
+}
+
+function printPlan(items: Item[], skipped: Plan['skipped'], io: Io): void {
+  const print = (item: Item) => {
+    const how = item.action.type === 'trash' ? 'Goes to the Trash.' : 'Deleted for good.';
+    io.out(`${line(item, items.indexOf(item))}\n        ${show(item.path, io.home)}\n        ${item.why}. ${item.cost}. ${how}`);
+  };
+  const safe = items.filter(item => !item.review);
+  const review = items.filter(item => item.review);
+  if (!items.length) io.out('Found nothing to remove.');
+  if (safe.length) io.out(`Can be rebuilt (${size(total(safe))})`);
+  safe.forEach(print);
+  if (review.length) io.out(`${safe.length ? '\n' : ''}Needs your decision (${size(total(review))})`);
+  review.forEach(print);
+  if (skipped.length) io.out('\nLeft alone');
+  for (const { name, reason, bytes } of skipped.slice(0, 15)) io.out(`  ${(bytes ? size(bytes) : '').padEnd(10)} ${clear(name)}: ${clear(reason)}`);
+  if (skipped.length > 15) io.out(`  ...and ${skipped.length - 15} more`);
+}
+
+function printReceipt(receipt: Receipt, io: Io): void {
+  io.out(`Receipt, ${new Date(receipt.at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}`);
+  io.out(`  Expected ${size(receipt.expected)}, measured ${size(Math.max(0, receipt.freed))} freed now`);
+  if (receipt.inTrash) io.out(`  ${size(receipt.inTrash)} more when you empty the Trash`);
+  for (const note of receipt.notes) io.out(`  ${note}`);
+  for (const { result, path, reason } of receipt.outcomes) {
+    if (result === 'failed' || result === 'skipped') io.out(`  ${result === 'failed' ? 'Could not remove' : 'Left alone'}: ${show(path, io.home)} (${clear(reason ?? 'unknown reason')})`);
+  }
 }
 
 async function why(all: boolean, io: Io): Promise<number> {
@@ -87,6 +209,7 @@ async function why(all: boolean, io: Io): Promise<number> {
   const missed = Math.max(0, now.total - now.free - (now.folders[now.root]?.bytes ?? 0));
   const priv = now.skipped.some(skip => skip.reason === 'private');
   io.out(`\nNot examined: ${size(missed)} (system files, folders without permission${priv ? ', private folders: add --all to include them' : ''})`);
+  io.out('See what you can remove: diskalibi clean');
 
   if (!now.complete) return 130;
   await saveScan(dir, now);

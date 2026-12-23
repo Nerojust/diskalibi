@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
+import { access, chmod, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { main, type Io } from '../src/cli.ts';
+import { main, show, type Io } from '../src/cli.ts';
 import { loadScans } from '../src/history.ts';
-import { MB, put, tempHome } from './helpers.ts';
+import { age, MB, put, tempHome } from './helpers.ts';
 
 async function run(home: string, argv: string[], io: Partial<Io> = {}) {
   const lines: string[] = [];
@@ -40,4 +41,87 @@ test('unknown command or flag exits 2 and names it', async t => {
     assert.equal(code, 2);
     assert.match(text, /wat/);
   }
+});
+
+const quiet: Io['overrides'] = {
+  plan: { running: async () => [], hasTool: async () => true, installedIds: async () => [], mounts: async () => [] },
+  execute: { settleMs: 0, tools: { mounts: async () => [], snapshots: async () => 0, trash: path => rm(path, { recursive: true }) } },
+};
+async function withCaches(t: TestContext) {
+  const home = await tempHome(t);
+  const gradle = join(home, '.gradle/caches/8.1');
+  const chrome = join(home, 'Library/Caches/Google/Chrome/Default');
+  await put(join(gradle, 'file'), 3 * MB);
+  await put(join(chrome, 'file'), 2 * MB);
+  await age(home, 30);
+  return { home, gradle, chrome };
+}
+const exists = (path: string) => access(path).then(() => true, () => false);
+
+test('answering anything but y removes nothing', async t => {
+  const { home, gradle } = await withCaches(t);
+  for (const answer of ['', 'n', 'nope', '99']) {
+    let asked = 0;
+    const { code, text } = await run(home, ['clean'], { overrides: quiet, ask: async () => (asked++ ? '' : answer) });
+    assert.equal(code, 0);
+    assert.match(text, /Nothing was removed/);
+  }
+  assert.equal(await exists(gradle), true);
+});
+
+test('typing a number unticks that item, then y removes the rest', async t => {
+  const { home, gradle, chrome } = await withCaches(t);
+  const answers = ['1', 'y'];
+  const { code, text } = await run(home, ['clean'], { overrides: quiet, ask: async () => answers.shift()! });
+  assert.equal(code, 0);
+  assert.equal(await exists(gradle), true);
+  assert.equal(await exists(chrome), false);
+  assert.match(text, /Expected .* measured/);
+  assert.match((await run(home, ['receipt'])).text, /Expected .* measured/);
+});
+
+test('without a terminal, prints the plan and exits 2', async t => {
+  const { home, gradle } = await withCaches(t);
+  const { code, text } = await run(home, ['clean'], { overrides: quiet });
+  assert.equal(code, 2);
+  assert.match(text, /Gradle cache/);
+  assert.equal(await exists(gradle), true);
+});
+
+test('--yes needs a named rule, and removes only that rule', async t => {
+  const { home, gradle, chrome } = await withCaches(t);
+  assert.equal((await run(home, ['clean', '--yes'], { overrides: quiet })).code, 2);
+  assert.equal(await exists(gradle), true);
+  const unknown = await run(home, ['clean', '--yes', '--rule', 'nope'], { overrides: quiet });
+  assert.equal(unknown.code, 2);
+  assert.match(unknown.text, /nope/);
+  const review = await run(home, ['clean', '--yes', '--rule', 'large-files'], { overrides: quiet });
+  assert.equal(review.code, 2);
+  assert.match(review.text, /large-files/);
+  assert.equal((await run(home, ['clean', '--yes', '--rule', 'gradle'], { overrides: quiet })).code, 0);
+  assert.equal(await exists(gradle), false);
+  assert.equal(await exists(chrome), true);
+});
+
+test('an interrupted sweep removes nothing', async t => {
+  const { home, gradle } = await withCaches(t);
+  const { code } = await run(home, ['clean', '--yes', '--rule', 'gradle'], { overrides: quiet, signal: AbortSignal.abort() });
+  assert.equal(code, 130);
+  assert.equal(await exists(gradle), true);
+});
+
+test('a failed removal exits 1 and says why', async t => {
+  const { home, gradle } = await withCaches(t);
+  await chmod(gradle, 0o500);
+  const { code, text } = await run(home, ['clean', '--yes', '--rule', 'gradle'], { overrides: quiet }).finally(() => chmod(gradle, 0o700));
+  assert.equal(code, 1);
+  assert.match(text, /Could not remove/);
+});
+
+test('receipt with no history', async t => {
+  assert.match((await run(await tempHome(t), ['receipt'])).text, /No cleanup yet/);
+});
+
+test('hides control characters in file names', () => {
+  assert.equal(show('/h/a\x1b[31mb\u202e', '/h'), '~/a?[31mb?');
 });

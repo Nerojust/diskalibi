@@ -67,3 +67,14 @@ export type Item = {
 export type Plan = { items: Item[]; skipped: { name: string; reason: string; bytes: number }[] };
 
 export type Limits = { large: number; installer: number; cache: number };
+
+export type Outcome = {
+  path: string;
+  ruleId: string;
+  /** Space this really took off the disk, or moved to the Trash. */
+  bytes: number;
+  result: 'removed' | 'trashed' | 'skipped' | 'failed';
+  reason?: string;
+};
+
+export type Receipt = { at: number; expected: number; freed: number; inTrash: number; outcomes: Outcome[]; notes: string[] };
