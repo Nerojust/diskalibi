@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { access, chmod, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { test } from 'node:test';
@@ -280,8 +280,9 @@ test('real Linux: the Trash takes a folder and can give it back', onLinux, async
   await put(join(path, 'a'), 10);
   await linux.trash!(path);
   await assert.rejects(access(path));
-  const line = execFileSync('gio', ['trash', '--list']).toString().split('\n').find(entry => entry.includes(`diskalibi-test-${process.pid}`))!;
-  execFileSync('gio', ['trash', '--restore', line.split('\t')[0]!]);
+  // Listing and restoring with gio needs a desktop running, so look in the Trash itself.
+  await rename(join(xdg('XDG_DATA_HOME', homedir(), '.local/share'), 'Trash/files', basename(path)), path);
+  await rm(join(xdg('XDG_DATA_HOME', homedir(), '.local/share'), 'Trash/info', `${basename(path)}.trashinfo`));
   await access(join(path, 'a'));
   await rm(path, { recursive: true });
 });
