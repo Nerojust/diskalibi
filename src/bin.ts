@@ -5,7 +5,7 @@ import { createInterface } from 'node:readline/promises';
 import { promisify } from 'node:util';
 import { main, nodeProblem } from './cli.ts';
 import { pick } from './picker.ts';
-import { plainText, utf8 } from './ui.ts';
+import { drawsBlocks, plainText } from './ui.ts';
 
 const old = nodeProblem(process.versions.node);
 if (old) {
@@ -50,7 +50,7 @@ async function ask(question: string): Promise<string> {
   }
 }
 
-const plain = process.platform === 'linux' && !utf8(process.env);
+const plain = !drawsBlocks(process.platform, process.env);
 const color = process.stdout.isTTY && !process.env.NO_COLOR;
 
 process.exitCode = await main(process.argv.slice(2), {

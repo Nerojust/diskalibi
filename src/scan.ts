@@ -1,5 +1,5 @@
 import { lstat, readdir, realpath, statfs } from 'node:fs/promises';
-import type { Stats } from 'node:fs';
+import type { Dirent, Stats } from 'node:fs';
 import { join } from 'node:path';
 import { personalFolders, thisPlatform, type Platform } from './platform.ts';
 import { buildFolderKind } from './projects.ts';
@@ -31,6 +31,16 @@ export type ScanOptions = {
  * time (ctime), which programs cannot set.
  */
 export const lastChange = (info: Stats): number => Math.max(info.mtimeMs, info.birthtimeMs, info.ctimeMs);
+
+/** Windows may show folders that OneDrive manages as links, though they are ordinary folders. */
+export const isFolder = async (entry: Pick<Dirent, 'isDirectory' | 'isSymbolicLink'>, path: string): Promise<boolean> =>
+  entry.isDirectory() || (entry.isSymbolicLink() && await lstat(path).then(info => info.isDirectory(), () => false));
+
+/** Tells files apart. Windows uses numbers too long for JavaScript, which rounds them, so those are read again in full. */
+export async function fileId(path: string, info: { dev: number; ino: number }): Promise<string> {
+  const { dev, ino } = Number.isSafeInteger(info.ino) ? info : await lstat(path, { bigint: true });
+  return `${dev}:${ino}`;
+}
 
 type Node = Folder & { path: string; parent?: Node };
 
@@ -75,7 +85,7 @@ export async function scan(options: ScanOptions): Promise<Scan> {
         continue;
       }
       const path = join(node.path, entry.name);
-      if (entry.isDirectory()) {
+      if (await isFolder(entry, path)) {
         if (await ignore?.(path)) continue;
         onEntry?.(path, true);
         if (hidden.has(path)) {
@@ -96,7 +106,7 @@ export async function scan(options: ScanOptions): Promise<Scan> {
         dated ||= info.birthtimeMs > 0;
         const recent = info.birthtimeMs > recentFrom ? bytes : 0;
         if (info.nlink > 1) {
-          const id = `${info.dev}:${info.ino}`;
+          const id = await fileId(path, info);
           const seen = linked.get(id);
           if (seen) {
             seen.unseen--;

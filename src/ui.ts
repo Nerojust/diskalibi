@@ -23,6 +23,9 @@ export function bar(share: number, width: number): string {
 
 /** Whether the terminal can show more than plain characters, by the settings Linux uses. */
 export const utf8 = (env: Record<string, string | undefined>): boolean => /utf-?8/i.test(env.LC_ALL || env.LC_CTYPE || env.LANG || '');
+/** Older Windows consoles, and Linux terminals without UTF-8, show our blocks and arrows as rubbish. */
+export const drawsBlocks = (system: string, env: Record<string, string | undefined>): boolean =>
+  system === 'win32' ? Boolean(env.WT_SESSION) || env.TERM_PROGRAM === 'vscode' : system !== 'linux' || utf8(env);
 const PLAIN: Record<string, string> = { '█': '#', '░': '-', '●': '*', '○': 'o', '›': '>', '─': '-', '…': '.', '↑': '^', '↓': 'v' };
 /** Swaps what we draw for plain characters. File names stay as they are. */
 export const plainText = (text: string): string => text.replace(/[█░●○›─…↑↓]/g, letter => PLAIN[letter]!);

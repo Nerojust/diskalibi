@@ -70,6 +70,7 @@ It tries very hard not to.
   - An open Toolbox or Distrobox container uses your whole home folder, so close it first. A container that has the whole disk (`/`) is ignored.
   - Files an administrator locked with `chattr +i` aren't noticed. Removing a folder that holds one could stop halfway, and the receipt would say so.
   - On Windows (WSL), Linux gets the space back, but Windows doesn't get it automatically.
+- **On Windows:** Desktop, Documents, OneDrive and other personal folders are left out until you add `--all`. OneDrive files that exist only online should count as taking no space, and diskalibi never opens your files, so it doesn't download them. Other drives aren't searched.
 - **The first run is a guess.** It has no history yet, so it estimates growth from file dates.
 - **Caches you moved somewhere unusual** won't be found.
 - **`npx` uses npm's cache**, so that cache is skipped when you run it that way. Install it to clean that one too.

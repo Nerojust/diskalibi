@@ -13,7 +13,7 @@ body:
   - type: input
     attributes:
       label: System
-      description: For example, macOS 15.2 on Apple silicon, Node 24
+      description: For example, macOS 15.2, Ubuntu 24.04 or Windows 11, and what `node --version` says
     validations:
       required: true
   - type: textarea
