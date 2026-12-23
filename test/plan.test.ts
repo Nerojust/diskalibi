@@ -9,7 +9,7 @@ import { RULES } from '../src/rules.ts';
 import { age, MB, NOW, put, tempHome } from './helpers.ts';
 
 const make = (home: string, extra: Partial<PlanOptions> = {}) =>
-  plan({ home, now: NOW, running: async () => [], hasTool: async () => true, installedIds: async () => [], ...extra });
+  plan({ home, now: NOW, viaNpx: false, running: async () => [], hasTool: async () => true, installedIds: async () => [], ...extra });
 
 test('offers an unused cache, ticked, with its cost', async t => {
   const home = await tempHome(t);

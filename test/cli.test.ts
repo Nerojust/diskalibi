@@ -44,7 +44,7 @@ test('unknown command or flag exits 2 and names it', async t => {
 });
 
 const quiet: Io['overrides'] = {
-  plan: { now: NOW, running: async () => [], hasTool: async () => true, installedIds: async () => [], mounts: async () => [] },
+  plan: { now: NOW, viaNpx: false, running: async () => [], hasTool: async () => true, installedIds: async () => [], mounts: async () => [] },
   execute: { settleMs: 0, tools: { running: async () => [], mounts: async () => [], snapshots: async () => 0, trash: path => rm(path, { recursive: true }) } },
 };
 async function withCaches(t: TestContext) {
