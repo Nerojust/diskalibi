@@ -195,3 +195,43 @@ test('an Android build holding a release app needs a decision', async t => {
   assert.deepEqual(items.map(item => [item.name, item.selected]), [['Gradle build: plain', true], ['Gradle build: shipped', false]]);
   assert.match(items[1]!.cost, /release/);
 });
+
+test('Homebrew: only old downloads, never the brew command', async t => {
+  const home = await tempHome(t);
+  await put(join(home, 'Library/Caches/Homebrew/downloads/old.tar.gz'), 2 * MB);
+  await put(join(home, 'Library/Caches/Homebrew/downloads/new.tar.gz'), 2 * MB);
+  await age(join(home, 'Library/Caches/Homebrew/downloads/old.tar.gz'), 30);
+  const { items } = await make(home);
+  assert.deepEqual(items.map(item => [item.ruleId, basename(item.path), item.action.type]), [['homebrew', 'old.tar.gz', 'delete']]);
+  assert.ok(!RULES.some(rule => rule.action.type === 'command' && rule.action.argv[0] === 'brew'));
+});
+
+test('a build made today is left alone even when its sources are old', async t => {
+  const home = await tempHome(t);
+  await put(join(home, 'app/build/outputs/apk/debug/app.apk'), 2 * MB);
+  await put(join(home, 'app/build.gradle'), 10);
+  await age(home, 60);
+  await age(join(home, 'app/build/outputs/apk/debug/app.apk'), 0);
+  const { items, skipped } = await make(home);
+  assert.deepEqual(items, []);
+  assert.match(skipped[0]!.reason, /used recently/);
+});
+
+test('recognises real process lines', async t => {
+  const home = await tempHome(t);
+  await put(join(home, '.gradle/caches/8.1/file'), 2 * MB);
+  await age(join(home, '.gradle'), 20);
+  const { items, skipped } = await make(home, { running: async () => ['/Applications/Android Studio.app/Contents/MacOS/studio'] });
+  assert.deepEqual(items, []);
+  assert.match(skipped[0]!.reason, /Android Studio is running/);
+});
+
+test('under npx, says how to clean the npm cache', async t => {
+  const home = await tempHome(t);
+  await put(join(home, '.npm/_cacache/file'), 2 * MB);
+  await age(join(home, '.npm'), 20);
+  const { items, skipped } = await make(home, { viaNpx: true, running: async () => ['npm exec diskalibi clean'] });
+  assert.deepEqual(items, []);
+  assert.match(skipped[0]!.reason, /npm install -g diskalibi/);
+  assert.doesNotMatch(skipped[0]!.reason, /close it/);
+});

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { chmod, link, lstat, mkdir, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { scan } from '../src/scan.ts';
+import { measure, scan } from '../src/scan.ts';
 import { MB, put, tempHome } from './helpers.ts';
 
 test('counts a hard-linked file once', async t => {
@@ -61,4 +61,19 @@ test('abort returns partial results', async t => {
   await put(join(home, 'a/file'));
   const result = await scan({ home, signal: AbortSignal.abort() });
   assert.equal(result.complete, false);
+});
+
+test('an item with another volume inside is not fully measured', async t => {
+  const home = await tempHome(t);
+  await put(join(home, 'x/mounted/file'));
+  const result = await measure(join(home, 'x'), { deviceOf: async p => (p.includes('mounted') ? 2 : 1) });
+  assert.equal(result.complete, false);
+});
+
+test('does not enter folders that make macOS ask about contacts or calendars', async t => {
+  const home = await tempHome(t);
+  const places = ['Library/Application Support/AddressBook', 'Library/Calendars', 'Library/Reminders'];
+  for (const place of places) await put(join(home, place, 'file'));
+  const { skipped } = await scan({ home });
+  assert.deepEqual(skipped.map(skip => skip.path).sort(), places.map(place => join(home, place)).sort());
 });

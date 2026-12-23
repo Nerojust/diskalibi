@@ -23,7 +23,9 @@ export async function loadScans(dir: string): Promise<Scan[]> {
   const scans = await Promise.all(names.filter(name => name.endsWith('.json')).map(async name => {
     try {
       const scan = JSON.parse(await readFile(join(dir, name), 'utf8')) as Scan;
-      const valid = scan.version === 1 && typeof scan.takenAt === 'number' && scan.folders && Array.isArray(scan.skipped);
+      const valid = scan.version === 1 && typeof scan.takenAt === 'number'
+        && Object.values(scan.folders).every(folder => typeof folder.bytes === 'number')
+        && scan.skipped.every(skip => typeof skip.path === 'string');
       return valid ? scan : undefined;
     } catch {
       return undefined;

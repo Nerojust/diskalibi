@@ -42,3 +42,10 @@ test('does not search hidden folders, apps or libraries', async t => {
   await age(home, 200);
   assert.deepEqual(await sweep({ home, limits: { large: MB, installer: MB } }), { projects: [], files: [] });
 });
+
+test('does not search cloud folders or virtual machines', async t => {
+  const home = await tempHome(t);
+  for (const place of ['Dropbox (Personal)', 'OneDrive - Contoso', 'vm/Windows.pvm']) await put(join(home, place, 'big.bin'), 2 * MB);
+  await age(home, 200);
+  assert.deepEqual((await sweep({ home, limits: { large: MB } })).files, []);
+});

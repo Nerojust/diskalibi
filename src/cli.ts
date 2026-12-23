@@ -46,7 +46,9 @@ export function show(path: string, home: string): string {
   return clear(short);
 }
 
-export async function main(argv: string[], io: Io): Promise<number> {
+export async function main(argv: string[], given: Io): Promise<number> {
+  const { progress } = given;
+  const io: Io = { ...given, progress: progress && (text => progress(clear(text))) };
   let parsed;
   try {
     parsed = parseArgs({
@@ -107,6 +109,7 @@ async function clean({ all, yes, trash, only }: { all: boolean; yes: boolean; tr
   const items = only.length ? found.items.filter(item => only.includes(item.ruleId)) : found.items;
   printPlan(items, found.skipped, io);
   if (!all) io.out('\nDesktop, Documents, Downloads and other private folders were not searched. Add --all to include them.');
+  else io.out('\nIf iCloud syncs your Desktop and Documents, removing items there removes them from your other devices too.');
   if (!items.length) return 0;
 
   if (!yes) {
@@ -118,6 +121,10 @@ async function clean({ all, yes, trash, only }: { all: boolean; yes: boolean; tr
       const ticked = items.filter(item => item.selected);
       const count = `${ticked.length} ${ticked.length === 1 ? 'item' : 'items'}`;
       const answer = (await io.ask(`\nNothing has been removed yet. Type a number to tick or untick an item.\n${trash ? `Move ${count} (${size(total(ticked))}) to the Trash?` : `Permanently delete ${count} (${size(total(ticked))})? This cannot be undone.`} (y/N) `)).trim().toLowerCase();
+      if (io.signal?.aborted) {
+        io.out('Stopped. Nothing was removed.');
+        return 130;
+      }
       const item = /^\d+$/.test(answer) ? items[Number(answer) - 1] : undefined;
       if (item) {
         item.selected = !item.selected;

@@ -105,3 +105,21 @@ test('in personal folders allows only build folders and single files', async t =
   const inLibrary = await put(join(home, 'Documents/My.photoslibrary/originals/a.jpg'), 10);
   assert.equal(await ok(inLibrary, 'trash'), false);
 });
+
+test('refuses cloud-synced folders under any of their usual names', async t => {
+  const home = await tempHome(t);
+  for (const name of ['Dropbox (Personal)', 'OneDrive - Contoso', 'Box', 'Nextcloud', 'Google Drive', 'MEGA']) {
+    await put(join(home, name, 'x/file'), 10);
+    assert.equal((await check(join(home, name, 'x'), { home, within: home, ...quiet })).ok, false, name);
+  }
+  await put(join(home, 'boxing-app/x/file'), 10);
+  assert.equal((await check(join(home, 'boxing-app/x'), { home, within: home, ...quiet })).ok, true);
+});
+
+test('refuses whole libraries and virtual machines, and anything inside them', async t => {
+  const home = await tempHome(t);
+  for (const name of ['My.photoslibrary', 'Windows.pvm', 'Linux.utm']) {
+    await put(join(home, 'stuff', name, 'disk'), 10);
+    for (const path of [name, `${name}/disk`]) assert.equal((await check(join(home, 'stuff', path), { home, within: home, ...quiet })).ok, false, path);
+  }
+});

@@ -1,13 +1,13 @@
 import { lstat, readdir, realpath } from 'node:fs/promises';
 import { extname, join } from 'node:path';
-import { PACKAGE } from './guard.ts';
+import { isCloud, PACKAGE } from './guard.ts';
 import { buildFolderKind, KINDS } from './projects.ts';
 import { PRIVATE } from './scan.ts';
 import type { Limits } from './types.ts';
 
 const DAY = 86_400_000;
 const INSTALLERS = new Set(['.dmg', '.pkg', '.iso', '.xip', '.ipsw']);
-const NEVER = new Set(['Library', ...PRIVATE.filter(name => name === 'Pictures'), 'Music/Music', 'Movies/TV', 'Dropbox', 'OneDrive', 'Google Drive', 'iCloud Drive']);
+const NEVER = new Set(['Library', ...PRIVATE.filter(name => name === 'Pictures'), 'Music/Music', 'Movies/TV']);
 const FOLDERS = new Set(KINDS.map(kind => kind.folder));
 
 export const LIMITS: Limits = { large: 500_000_000, installer: 50_000_000, cache: 50_000_000 };
@@ -44,7 +44,7 @@ export async function sweep(options: SweepOptions): Promise<{ projects: Found[];
       } else if (entry.isDirectory()) {
         const kind = FOLDERS.has(entry.name) ? await buildFolderKind(path) : undefined;
         if (kind) projects.push({ ruleId: kind.id, name: kind.name, path });
-        else if (!entry.name.startsWith('.') && entry.name !== 'node_modules' && !PACKAGE.test(entry.name) && !avoid.has(path)) next.push(path);
+        else if (!entry.name.startsWith('.') && entry.name !== 'node_modules' && !PACKAGE.test(entry.name) && !avoid.has(path) && !(folder === home && isCloud(entry.name))) next.push(path);
       }
     }
     return next;
@@ -54,7 +54,8 @@ export async function sweep(options: SweepOptions): Promise<{ projects: Found[];
   while (queue.length && !signal?.aborted) {
     // Unreadable folders are simply not searched; `why` reports them.
     const found = await Promise.all(queue.splice(-32).map(folder => visit(folder).catch(() => [])));
-    queue.push(...found.flat());
+    // One at a time: spreading a very large list overflows the stack.
+    for (const list of found) for (const folder of list) queue.push(folder);
   }
   return { projects, files };
 }

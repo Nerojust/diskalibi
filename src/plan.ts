@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 import { check } from './guard.ts';
 import { inside } from './history.ts';
 import { findLeftovers } from './leftovers.ts';
+import { findRunning, systemProcesses } from './processes.ts';
 import { KINDS } from './projects.ts';
 import { RULES } from './rules.ts';
 import { measure } from './scan.ts';
@@ -26,6 +27,8 @@ export type PlanOptions = {
   signal?: AbortSignal;
   progress?: (text: string) => void;
   running?: () => Promise<string[]>;
+  /** Started by npx, which is itself using npm's cache. */
+  viaNpx?: boolean;
   hasTool?: (name: string) => Promise<boolean>;
   installedIds?: () => Promise<string[]>;
   mounts?: () => Promise<string[]>;
@@ -37,6 +40,7 @@ export type Candidate = {
   why: string; cost: string;
   /** Set when the tool's own command does the work. */
   command?: string[];
+  processes?: string[];
   review?: boolean; upTo?: boolean;
   /** Judge age by this folder instead, leaving build folders out. */
   project?: string;
@@ -44,25 +48,13 @@ export type Candidate = {
   anyAge?: boolean;
 };
 
-async function systemProcesses(): Promise<string[]> {
-  const { stdout } = await promisify(execFile)('/bin/ps', ['-axo', 'pid=,command='], { maxBuffer: 64_000_000 });
-  return stdout.split('\n').map(line => /^\s*(\d+)\s+(.*)$/.exec(line))
-    .filter(match => match && Number(match[1]) !== process.pid).map(match => match![2]!);
-}
-
 async function onPath(name: string): Promise<boolean> {
   const tries = (process.env.PATH ?? '').split(delimiter).filter(Boolean).map(dir => access(join(dir, name), constants.X_OK).then(() => true, () => false));
   return (await Promise.all(tries)).includes(true);
 }
 
-/** Matches a whole program name or argument, so "npm" does not match "/.npm/". */
-function isRunning(name: string, commands: string[]): boolean {
-  const pattern = new RegExp(`(^|[/ ])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[/ ])`, 'i');
-  return commands.some(command => pattern.test(command));
-}
-
 export async function plan(options: PlanOptions): Promise<Plan> {
-  const { rules = RULES, all = false, trash = false, now = Date.now(), signal, progress, running = systemProcesses, hasTool = onPath, mounts } = options;
+  const { rules = RULES, all = false, trash = false, now = Date.now(), signal, progress, running = systemProcesses, hasTool = onPath, viaNpx = process.env.npm_command === 'exec', mounts } = options;
   const limits = { ...LIMITS, ...options.limits };
   const home = await realpath(options.home);
   const items: Item[] = [];
@@ -77,7 +69,7 @@ export async function plan(options: PlanOptions): Promise<Plan> {
 
   async function add(candidate: Candidate): Promise<void> {
     if (signal?.aborted) return;
-    const { ruleId, name, path, within, why, cost, command, review = false, upTo = false, project, smallest = SMALLEST, anyAge } = candidate;
+    const { ruleId, name, path, within, why, cost, command, processes = [], review = false, upTo = false, project, smallest = SMALLEST, anyAge } = candidate;
     progress?.(`Checking ${name}...`);
     const { bytes, newest, complete } = await measure(path, { signal });
     if (signal?.aborted || bytes < smallest) return;
@@ -85,13 +77,14 @@ export async function plan(options: PlanOptions): Promise<Plan> {
     let changed = newest;
     if (project) {
       const rest = await measure(project, { signal, ignore: new Set(KINDS.map(kind => kind.folder)) });
-      changed = Math.max(rest.newest, (await lstat(path)).mtimeMs);
+      if (!rest.complete) return skip(name, 'part of its project could not be read', bytes);
+      changed = Math.max(newest, rest.newest);
     }
     if (!anyAge && now - changed < UNUSED_DAYS * DAY) return skip(name, `used recently (within ${UNUSED_DAYS} days)`, bytes);
     const action: Action = command ? { type: 'command', argv: command } : { type: trash ? 'trash' : 'delete' };
     const verdict = await check(path, { home, within, mounts });
     if (!verdict.ok) return skip(name, verdict.reason, bytes);
-    items.push({ ruleId, name, path, within, bytes, why, cost, action, identity: verdict.identity, selected: !review, review, upTo });
+    items.push({ ruleId, name, path, within, bytes, why, cost, action, identity: verdict.identity, newest, processes, selected: !review, review, upTo });
   }
 
   const commands = await running();
@@ -99,9 +92,14 @@ export async function plan(options: PlanOptions): Promise<Plan> {
     const location = join(home, rule.path);
     const info = await lstat(location).catch(() => undefined);
     if (!info?.isDirectory()) continue;
-    const busy = rule.processes.find(name => isRunning(name, commands));
+    if (rule.id === 'npm' && viaNpx) {
+      const { bytes } = await measure(location, { signal }).catch(() => ({ bytes: 0 }));
+      skip(rule.name, 'npx is using it to run diskalibi; to clean it, install with npm install -g diskalibi and run diskalibi clean', bytes);
+      continue;
+    }
+    const busy = findRunning(rule.processes, commands);
     if (busy) {
-      skip(rule.name, `${busy.replace(/^org\..*\.|\.(sh|rb)$/g, '')} is running; close it and try again`, (await measure(location, { signal }).catch(() => ({ bytes: 0 }))).bytes);
+      skip(rule.name, `${busy} is running; close it and try again`, (await measure(location, { signal }).catch(() => ({ bytes: 0 }))).bytes);
       continue;
     }
     if (rule.action.type === 'command' && !(await hasTool(rule.action.argv[0]!))) {
@@ -113,11 +111,11 @@ export async function plan(options: PlanOptions): Promise<Plan> {
       continue;
     }
     const command = rule.action.type === 'command' ? rule.action.argv.map(part => part.replace('<home>', home)) : undefined;
-    const paths = rule.items === 'whole' ? [location] : await folders(location);
+    const paths = rule.items === 'whole' ? [location] : await folders(location, rule.items === 'files');
     for (const path of paths) {
       await add({
         ruleId: rule.id, name: rule.items === 'whole' ? rule.name : `${rule.name}: ${basename(path)}`, path, within: location,
-        why: rule.why, cost: rule.cost, command, review: rule.review, upTo: rule.toolDecides, anyAge: rule.toolDecides,
+        why: rule.why, cost: rule.cost, command, processes: rule.processes, review: rule.review, upTo: rule.toolDecides, anyAge: rule.toolDecides,
       }).catch(() => skip(rule.name, 'it could not be checked'));
     }
   }
@@ -193,7 +191,7 @@ async function releaseApp(build: string): Promise<string | undefined> {
   return found && basename(found);
 }
 
-async function folders(path: string): Promise<string[]> {
+async function folders(path: string, files = false): Promise<string[]> {
   const entries = await readdir(path, { withFileTypes: true }).catch(() => []);
-  return entries.filter(entry => entry.isDirectory()).map(entry => join(path, entry.name));
+  return entries.filter(entry => (files ? entry.isFile() : entry.isDirectory())).map(entry => join(path, entry.name));
 }

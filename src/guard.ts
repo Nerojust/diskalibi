@@ -22,13 +22,19 @@ export type CheckOptions = {
 const PERSONAL = ['Desktop', 'Documents', 'Downloads', 'Movies', 'Music'];
 const NEVER = [
   ...PRIVATE.filter(name => !PERSONAL.includes(name)),
-  '.ssh', '.gnupg', '.aws', '.kube', 'Library/Keychains', 'Library/Photos', 'Library/Calendars',
-  'Library/Application Support/AddressBook', 'Library/Application Support/MobileSync',
-  'Music/Music', 'Movies/TV', 'Dropbox', 'OneDrive', 'Google Drive', 'iCloud Drive',
+  '.ssh', '.gnupg', '.aws', '.kube', 'Library/Keychains', 'Library/Photos', 'Library/Application Support/MobileSync',
+  'Music/Music', 'Movies/TV',
 ];
 
+/** Removing something here would remove it from other devices, and perhaps other people. */
+const CLOUD = /^(dropbox|onedrive|google ?drive|icloud ?drive|box|box sync|nextcloud|owncloud|pcloud ?drive|mega|megasync|synology ?drive|sync|syncthing|tresorit|proton ?drive|seafile|yandex\.disk|creative cloud files)( .*)?$/i;
+export const isCloud = (folderInHome: string): boolean => CLOUD.test(folderInHome);
+
+/** Documents that are folders underneath, and hold things nobody can rebuild. */
+const LIBRARY = /\.(photoslibrary|photolibrary|musiclibrary|tvlibrary|imovielibrary|fcpbundle|logicx|band|sparsebundle|lrdata|pvm|vmwarevm|utm)$/i;
+
 /** Folders that Finder shows as one document or app. Removing a piece breaks the whole. */
-export const PACKAGE = /\.(app|photoslibrary|photolibrary|musiclibrary|tvlibrary|imovielibrary|fcpbundle|logicx|band|sparsebundle|xcarchive|bundle|framework|rtfd|pages|numbers|key)$/i;
+export const PACKAGE = /\.(app|photoslibrary|photolibrary|musiclibrary|tvlibrary|imovielibrary|fcpbundle|logicx|band|sparsebundle|lrdata|pvm|vmwarevm|utm|xcarchive|bundle|framework|rtfd|pages|numbers|key)$/i;
 
 export function parseMounts(text: string): string[] {
   return text.split('\n').filter(Boolean).map(line => {
@@ -67,6 +73,8 @@ async function decide(path: string, options: CheckOptions): Promise<Verdict> {
     const blocked = join(home, name);
     if (has(real, blocked) || has(blocked, real)) return no('it holds personal data');
   }
+  if (isCloud(real.slice(home.length + 1).split('/')[0]!)) return no('it is in a cloud-synced folder');
+  if (LIBRARY.test(real)) return no('it is a library or virtual machine');
   if (dirname(real).split('/').some(part => PACKAGE.test(part))) return no('it is part of an app or library');
   for (const name of PERSONAL) {
     const personal = join(home, name);

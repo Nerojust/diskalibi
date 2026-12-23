@@ -4,7 +4,11 @@ import { createInterface } from 'node:readline/promises';
 import { main } from './cli.ts';
 
 const stop = new AbortController();
-process.once('SIGINT', () => stop.abort());
+// Stays installed, so pressing again cannot kill a removal halfway.
+process.on('SIGINT', () => {
+  if (!stop.signal.aborted) process.stderr.write('\nStopping safely after the current step...\n');
+  stop.abort();
+});
 const interactive = process.stdin.isTTY && process.stdout.isTTY;
 
 async function ask(question: string): Promise<string> {

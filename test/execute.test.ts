@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { access, lstat, readFile, rename, rm, stat } from 'node:fs/promises';
+import { access, chmod, lstat, mkdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { execute, lastReceipt, type Tools } from '../src/execute.ts';
+import { measure } from '../src/scan.ts';
 import type { Action, Item } from '../src/types.ts';
 import { MB, put, tempHome } from './helpers.ts';
 
@@ -11,13 +12,14 @@ const exists = (path: string) => access(path).then(() => true, () => false);
 async function item(path: string, type: Action['type'] = 'delete', bytes = 2 * MB): Promise<Item> {
   await put(join(path, 'file'), bytes);
   const { dev, ino } = await lstat(path);
+  const { newest } = await measure(path);
   const action: Action = type === 'command' ? { type, argv: ['tool', 'clean'] } : { type };
-  return { ruleId: 'r', name: 'n', path, within: dirname(path), bytes, why: '', cost: '', action, identity: { dev, ino }, selected: true, review: false, upTo: false };
+  return { ruleId: 'r', name: 'n', path, within: dirname(path), bytes, why: '', cost: '', action, identity: { dev, ino }, selected: true, review: false, upTo: false, newest, processes: [] };
 }
 
 const tools = (readings: number[] = [0], extra: Partial<Tools> = {}): Partial<Tools> => ({
   free: async () => (readings.length > 1 ? readings.shift()! : readings[0]!),
-  snapshots: async () => 0, mounts: async () => [],
+  snapshots: async () => 0, running: async () => [], mounts: async () => [],
   trash: path => rm(path, { recursive: true }), run: async () => {}, ...extra,
 });
 
@@ -69,8 +71,8 @@ test('trashed space is not counted as freed', async t => {
 
 test('a command counts only what it really removed', async t => {
   const home = await tempHome(t);
+  await put(join(home, 'a/x/keep'), 3 * MB);
   const one = await item(join(home, 'a/x'), 'command');
-  await put(join(one.path, 'keep'), 3 * MB);
   const receipt = await execute([one], { home, settleMs: 0, tools: tools([0], { run: () => rm(join(one.path, 'file')) }) });
   assert.equal(receipt.outcomes[0]!.result, 'removed');
   assert.ok(receipt.expected >= 2 * MB && receipt.expected < 3 * MB);
@@ -108,4 +110,66 @@ test('abort finishes the current item, then stops', async t => {
 
 test('no receipt yet', async t => {
   assert.equal(await lastReceipt(await tempHome(t)), undefined);
+});
+
+test('leaves an item alone if anything inside changed after the review', async t => {
+  const home = await tempHome(t);
+  const one = await item(join(home, 'a/x'));
+  await new Promise(done => setTimeout(done, 20));
+  await put(join(one.path, 'deep/new'), 10);
+  const receipt = await execute([one], { home, settleMs: 0, tools: tools() });
+  assert.equal(receipt.outcomes[0]!.result, 'skipped');
+  assert.match(receipt.outcomes[0]!.reason!, /changed after you reviewed/);
+  assert.equal(await exists(join(one.path, 'deep/new')), true);
+});
+
+test('leaves an item alone if its tool started after the review', async t => {
+  const home = await tempHome(t);
+  const one = { ...await item(join(home, 'a/x')), processes: ['Xcode'] };
+  const running = async () => ['/Applications/Xcode.app/Contents/MacOS/Xcode'];
+  const receipt = await execute([one], { home, settleMs: 0, tools: tools([0], { running }) });
+  assert.match(receipt.outcomes[0]!.reason!, /Xcode is running/);
+  assert.equal(await exists(one.path), true);
+});
+
+test('still finishes and returns a receipt when nothing can be written', async t => {
+  const home = await tempHome(t);
+  const items = [await item(join(home, 'a/x')), await item(join(home, 'b/x'))];
+  await mkdir(join(home, 'Library/Application Support/diskalibi'), { recursive: true });
+  await chmod(join(home, 'Library/Application Support/diskalibi'), 0o500);
+  const receipt = await execute(items, { home, settleMs: 0, tools: tools() });
+  assert.deepEqual(receipt.outcomes.map(outcome => outcome.result), ['removed', 'removed']);
+  assert.match(receipt.notes.join(), /could not be saved/);
+});
+
+test('a stopped cleanup does not wait long for free space', async t => {
+  const home = await tempHome(t);
+  const stop = new AbortController();
+  let readings = 0;
+  const one = await item(join(home, 'a/x'), 'command', 50 * MB);
+  await execute([one], { home, settleMs: 0, signal: stop.signal, tools: tools([0], {
+    free: async () => { readings++; return 0; },
+    run: async () => { stop.abort(); await rm(join(one.path, 'file')); },
+  }) });
+  assert.ok(readings <= 4, String(readings));
+});
+
+test('commands see the home folder they were given', async t => {
+  const home = await tempHome(t);
+  const one = await item(join(home, 'a/x'), 'command');
+  one.action = { type: 'command', argv: ['/bin/sh', '-c', 'rm "$HOME/a/x/file"'] };
+  const { run: _, ...rest } = tools();
+  const receipt = await execute([one], { home, settleMs: 0, tools: rest });
+  assert.equal(receipt.outcomes[0]!.result, 'removed');
+  assert.equal(await exists(join(one.path, 'file')), false);
+});
+
+test('a damaged receipt is ignored', async t => {
+  const home = await tempHome(t);
+  await put(join(home, 'Library/Application Support/diskalibi/receipt.json'), 0);
+  const { writeFile } = await import('node:fs/promises');
+  for (const text of ['{', '{}', 'null', '{"at":1,"expected":1,"freed":1,"inTrash":0,"outcomes":[null],"notes":[]}']) {
+    await writeFile(join(home, 'Library/Application Support/diskalibi/receipt.json'), text);
+    assert.equal(await lastReceipt(home), undefined, text);
+  }
 });

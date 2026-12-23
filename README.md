@@ -22,9 +22,9 @@ Desktop, Documents, Downloads and other private folders are searched only with `
 - Nothing is removed until you confirm. Items that need your decision start unticked.
 - What you confirm is deleted permanently, so the space comes back straight away. Use `--trash` if you want an undo.
 - Build folders containing files tracked by git are left alone. Android builds holding a release APK or AAB start unticked.
-- Anything changed in the last 14 days is left alone, as is a known cache whose tool is running.
+- Anything changed in the last 14 days is left alone, as is a known cache whose tool is running. Both are checked again just before removal.
 - It never follows links, never touches another disk or a connected iPhone, and never asks for your password.
-- Photos, Mail, Messages, keys and cloud-synced folders are never touched.
+- Photos, Mail, Messages, keys and cloud folders such as Dropbox and OneDrive are never touched. If iCloud syncs your Desktop and Documents, removing items there with `--all` removes them from your other devices too.
 - Nothing leaves your computer.
 
 ## Scripts
@@ -37,8 +37,8 @@ Exit codes: 0 finished, 1 something could not be removed, 2 nothing done (wrong 
 
 ## Known limits
 - The first run has no history, so growth is estimated from file creation dates.
-- With `--trash`, space comes back only when you empty the Trash, and caches cleared by their own tool (npm, Yarn, pnpm, CocoaPods, Homebrew) are left out.
-- Running through `npx` updates npm's cache, so that cache will usually be reported as recently used.
+- With `--trash`, space comes back only when you empty the Trash, and caches cleared by their own tool (npm, Yarn, pnpm, CocoaPods) are left out.
+- `npx` uses npm's cache while it runs diskalibi, so that cache is skipped. Install with `npm install -g diskalibi` to clean it.
 - Custom cache locations are not detected.
 
 ## As a library
@@ -47,5 +47,7 @@ import { plan, execute } from 'diskalibi';
 const { items } = await plan({ home: process.env.HOME! });
 const receipt = await execute(items.filter(item => item.ruleId === 'gradle'), { home: process.env.HOME! });
 ```
+
+`execute` trusts the items it is given, so only pass it items from `plan`.
 
 Apache-2.0. Provided without warranty; keep backups.

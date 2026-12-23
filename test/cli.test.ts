@@ -45,7 +45,7 @@ test('unknown command or flag exits 2 and names it', async t => {
 
 const quiet: Io['overrides'] = {
   plan: { running: async () => [], hasTool: async () => true, installedIds: async () => [], mounts: async () => [] },
-  execute: { settleMs: 0, tools: { mounts: async () => [], snapshots: async () => 0, trash: path => rm(path, { recursive: true }) } },
+  execute: { settleMs: 0, tools: { running: async () => [], mounts: async () => [], snapshots: async () => 0, trash: path => rm(path, { recursive: true }) } },
 };
 async function withCaches(t: TestContext) {
   const home = await tempHome(t);
@@ -154,4 +154,26 @@ test('--trash moves items to the Trash instead', async t => {
   const { text } = await run(home, ['clean', '--trash'], { overrides: quiet, ask: async asked => { question = asked; return 'y'; } });
   assert.match(question, /Move .* to the Trash/s);
   assert.match(text, /when you empty the Trash/);
+});
+
+test('Ctrl-C at the question removes nothing and exits 130', async t => {
+  const { home, gradle } = await withCaches(t);
+  const stop = new AbortController();
+  const { code } = await run(home, ['clean'], { overrides: quiet, signal: stop.signal, ask: async () => { stop.abort(); return ''; } });
+  assert.equal(code, 130);
+  assert.equal(await exists(gradle), true);
+});
+
+test('progress text cannot carry control characters', async t => {
+  const home = await tempHome(t);
+  await put(join(home, '.gradle/caches/a\x1b[31m/file'), 2 * MB);
+  const seen: string[] = [];
+  await run(home, ['clean'], { overrides: quiet, progress: text => seen.push(text) });
+  assert.ok(seen.some(text => text.includes('a?[31m')));
+  assert.ok(!seen.join('').includes('\x1b'));
+});
+
+test('--all warns that iCloud may delete items on other devices', async t => {
+  const { home } = await withCaches(t);
+  assert.match((await run(home, ['clean', '--all'], { overrides: quiet })).text, /iCloud/);
 });

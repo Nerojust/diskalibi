@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { basename, join } from 'node:path';
 import { test } from 'node:test';
-import { findLeftovers } from '../src/leftovers.ts';
+import { findLeftovers, spotlightWorks } from '../src/leftovers.ts';
 import { put, tempHome } from './helpers.ts';
 
 async function found(home: string, installedIds: () => Promise<string[]>) {
@@ -22,4 +22,11 @@ test('finds nothing when installed apps cannot be listed', async t => {
   await put(join(home, 'Library/Application Support/com.gone.app/file'), 10);
   assert.deepEqual(await found(home, async () => []), []);
   assert.deepEqual(await found(home, async () => { throw new Error('Spotlight is off'); }), []);
+});
+
+test('does not trust Spotlight when it misses most of the Applications folder', () => {
+  const apps = ['/Applications/A.app', '/Applications/B.app', '/Applications/C.app'];
+  assert.equal(spotlightWorks(new Set(apps), apps), true);
+  assert.equal(spotlightWorks(new Set(['/Applications/A.app']), apps), false);
+  assert.equal(spotlightWorks(new Set(), []), false);
 });

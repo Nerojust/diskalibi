@@ -19,9 +19,10 @@ export const RULES: Rule[] = [
   { id: 'cocoapods', name: 'CocoaPods cache', path: 'Library/Caches/CocoaPods', items: 'whole', why: cache,
     cost: 'The next pod install downloads pods again', processes: ['pod'],
     action: { type: 'command', argv: ['pod', 'cache', 'clean', '--all'] }, source: 'https://guides.cocoapods.org/terminal/commands.html' },
-  { id: 'homebrew', name: 'Homebrew downloads', path: 'Library/Caches/Homebrew', items: 'whole', why: 'Old installers and versions Homebrew no longer needs',
-    cost: 'Downloads again if you reinstall', processes: ['brew', 'brew.sh', 'brew.rb'], toolDecides: true,
-    action: { type: 'command', argv: ['brew', 'cleanup', '--prune=14'] }, source: 'https://docs.brew.sh/Manpage' },
+  // Not `brew cleanup`: that also uninstalls old versions and unused programs.
+  { id: 'homebrew', name: 'Homebrew download', path: 'Library/Caches/Homebrew/downloads', items: 'files', why: 'Installer files kept after Homebrew has used them',
+    cost: 'Downloads again if you reinstall', processes: ['brew', 'brew.sh', 'brew.rb'],
+    action: { type: 'delete' }, source: 'https://docs.brew.sh/Manpage' },
   { id: 'xcode-derived', name: 'Xcode build data', path: 'Library/Developer/Xcode/DerivedData', items: 'children', why: 'Build results and indexes Xcode recreates',
     cost: 'The next Xcode build is slower', processes: ['Xcode', 'xcodebuild'],
     action: { type: 'delete' }, source: 'https://developer.apple.com/documentation/xcode/build-settings-reference' },

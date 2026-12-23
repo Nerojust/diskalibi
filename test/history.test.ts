@@ -72,3 +72,13 @@ test('saved scans are private and limited to 30', async t => {
   assert.equal((await stat(join(dir, names[0]!))).mode & 0o777, 0o600);
   assert.equal((await stat(dir)).mode & 0o777, 0o700);
 });
+
+test('ignores saved scans with the wrong shape', async t => {
+  const dir = join(await tempHome(t), 'scans');
+  await saveScan(dir, make({}));
+  const good = make({ '/h/a': GB });
+  await writeFile(join(dir, '2020-01-01.json'), JSON.stringify({ ...good, skipped: [null] }));
+  await writeFile(join(dir, '2020-01-02.json'), JSON.stringify({ ...good, folders: { '/h/a': null } }));
+  await writeFile(join(dir, '2020-01-03.json'), 'null');
+  assert.equal((await loadScans(dir)).length, 1);
+});

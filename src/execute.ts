@@ -5,6 +5,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { check } from './guard.ts';
 import { dataDir } from './history.ts';
+import { findRunning, systemProcesses } from './processes.ts';
 import { measure } from './scan.ts';
 import type { Item, Outcome, Receipt } from './types.ts';
 
@@ -17,6 +18,7 @@ export type Tools = {
   run: (argv: string[]) => Promise<void>;
   free: () => Promise<number>;
   snapshots: () => Promise<number>;
+  running: () => Promise<string[]>;
   mounts?: () => Promise<string[]>;
 };
 
@@ -30,8 +32,9 @@ export type ExecuteOptions = {
 
 const systemTools = (home: string): Tools => ({
   trash: async path => { await run('/usr/bin/trash', [path]); },
-  run: async ([command, ...args]) => { await run(command!, args, { cwd: home, maxBuffer: 64_000_000 }); },
+  run: async ([command, ...args]) => { await run(command!, args, { cwd: home, env: { ...process.env, HOME: home }, maxBuffer: 64_000_000 }); },
   free: async () => { const space = await statfs(home); return space.bavail * space.bsize; },
+  running: systemProcesses,
   snapshots: async () => (await run('/usr/bin/tmutil', ['listlocalsnapshots', '/System/Volumes/Data'])).stdout.split('\n').filter(line => line.startsWith('com.')).length,
 });
 
@@ -42,7 +45,10 @@ export async function execute(items: Item[], options: ExecuteOptions): Promise<R
   const { home, signal, settleMs = 1000, progress } = options;
   const tools = { ...systemTools(home), ...options.tools };
   const data = dataDir(home);
-  await mkdir(data, { recursive: true, mode: 0o700 });
+  // On a full disk nothing can be written, and that is when cleaning matters most.
+  let saved = true;
+  const save = (work: Promise<unknown>) => work.then(() => {}, () => { saved = false; });
+  await save(mkdir(data, { recursive: true, mode: 0o700 }));
   const before = await tools.free();
   const outcomes: Outcome[] = [];
 
@@ -52,13 +58,13 @@ export async function execute(items: Item[], options: ExecuteOptions): Promise<R
       ? { path: item.path, ruleId: item.ruleId, bytes: 0, result: 'skipped', reason: 'you stopped the cleanup' }
       : await remove(item, home, tools);
     outcomes.push(outcome);
-    await appendFile(join(data, 'log.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), ...outcome })}\n`, { mode: 0o600 });
+    await save(appendFile(join(data, 'log.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), ...outcome })}\n`, { mode: 0o600 }));
   }
 
   const sum = (inTrash: boolean) => outcomes.filter(outcome => (outcome.result === 'trashed') === inTrash).reduce((total, outcome) => total + outcome.bytes, 0);
   const expected = sum(false);
   progress?.('Measuring free space...');
-  const freed = expected ? await settledFree(tools.free, before + expected * 0.95, settleMs) - before : 0;
+  const freed = expected ? await settledFree(tools.free, before + expected * 0.95, settleMs, signal) - before : 0;
   progress?.('');
 
   const notes: string[] = [];
@@ -69,17 +75,27 @@ export async function execute(items: Item[], options: ExecuteOptions): Promise<R
   }
   const receipt: Receipt = { at: Date.now(), expected, freed, inTrash: sum(true), outcomes, notes };
   const file = join(data, 'receipt.json');
-  await writeFile(`${file}.tmp`, JSON.stringify(receipt), { mode: 0o600 });
-  await rename(`${file}.tmp`, file);
+  await save(writeFile(`${file}.tmp`, JSON.stringify(receipt), { mode: 0o600 }).then(() => rename(`${file}.tmp`, file)));
+  if (!saved) notes.push('The log or receipt could not be saved');
   return receipt;
 }
 
 async function remove(item: Item, home: string, tools: Tools): Promise<Outcome> {
   const { path, ruleId, action, within, identity } = item;
   const done = (result: Outcome['result'], bytes: number, reason?: string): Outcome => ({ path, ruleId, bytes, result, ...(reason && { reason }) });
+  let size: number;
   const verdict = await check(path, { home, within, expect: identity, mounts: tools.mounts });
   if (!verdict.ok) return done('skipped', 0, verdict.reason);
-  const size = action.type === 'command' ? await sizeNow(path) : item.bytes;
+  try {
+    const busy = findRunning(item.processes, item.processes.length ? await tools.running() : []);
+    if (busy) return done('skipped', 0, `${busy} is running`);
+    const now = await measure(path);
+    if (!now.complete) return done('skipped', 0, 'part of it could not be read');
+    if (now.newest > item.newest) return done('skipped', 0, 'something inside changed after you reviewed it');
+    size = now.bytes;
+  } catch (error) {
+    return done('skipped', 0, `it could not be checked (${(error as Error).message.split('\n')[0]})`);
+  }
   try {
     if (action.type === 'trash') {
       await tools.trash(path);
@@ -96,9 +112,9 @@ async function remove(item: Item, home: string, tools: Tools): Promise<Outcome> 
 }
 
 /** macOS frees space a little late: wait for three matching readings at the expected level. */
-async function settledFree(free: () => Promise<number>, enough: number, ms: number): Promise<number> {
+async function settledFree(free: () => Promise<number>, enough: number, ms: number, signal?: AbortSignal): Promise<number> {
   let last = await free();
-  for (let tries = 1, same = 1; tries < 10 && !(same >= 3 && last >= enough); tries++) {
+  for (let tries = 1, same = 1; tries < 10 && !(same >= 3 && (last >= enough || signal?.aborted)); tries++) {
     await wait(ms);
     const now = await free();
     same = Math.abs(now - last) < NOISE ? same + 1 : 1;
@@ -109,7 +125,9 @@ async function settledFree(free: () => Promise<number>, enough: number, ms: numb
 
 export async function lastReceipt(home: string): Promise<Receipt | undefined> {
   try {
-    return JSON.parse(await readFile(join(dataDir(home), 'receipt.json'), 'utf8')) as Receipt;
+    const receipt = JSON.parse(await readFile(join(dataDir(home), 'receipt.json'), 'utf8')) as Receipt;
+    const numbers = [receipt.at, receipt.expected, receipt.freed, receipt.inTrash].every(Number.isFinite);
+    return numbers && Array.isArray(receipt.notes) && receipt.outcomes.every(outcome => typeof outcome.path === 'string') ? receipt : undefined;
   } catch {
     return undefined;
   }

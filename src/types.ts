@@ -33,7 +33,7 @@ export type Rule = {
   name: string;
   /** Relative to the home folder. */
   path: string;
-  items: 'whole' | 'children';
+  items: 'whole' | 'children' | 'files';
   why: string;
   cost: string;
   /** Skip while any of these run. */
@@ -57,6 +57,10 @@ export type Item = {
   cost: string;
   action: Action;
   identity: Identity;
+  /** Latest change inside when it was reviewed. Anything later blocks removal. */
+  newest: number;
+  /** Programs that must not be running when it is removed. */
+  processes: string[];
   selected: boolean;
   /** Might matter to someone: only a person may confirm it, never --yes. */
   review: boolean;

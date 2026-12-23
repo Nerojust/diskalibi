@@ -7,6 +7,7 @@ export const PRIVATE = [
   'Desktop', 'Documents', 'Downloads', 'Pictures', 'Movies', 'Music',
   'Library/Mobile Documents', 'Library/CloudStorage', 'Library/Mail', 'Library/Messages',
   'Library/Containers', 'Library/Group Containers',
+  'Library/Calendars', 'Library/Reminders', 'Library/Application Support/AddressBook',
 ];
 
 const WEEK = 7 * 86_400_000;
@@ -122,10 +123,10 @@ export async function scan(options: ScanOptions): Promise<Scan> {
 }
 
 /** Size and age of one file or folder. */
-export async function measure(path: string, options: { signal?: AbortSignal; ignore?: Set<string> } = {}) {
+export async function measure(path: string, options: Omit<ScanOptions, 'home' | 'all'> = {}) {
   const info = await lstat(path);
   if (info.isFile()) return { bytes: info.blocks * 512, newest: Math.max(info.mtimeMs, info.birthtimeMs), complete: true };
   const result = await scan({ home: path, all: true, ...options });
   const top = result.folders[result.root]!;
-  return { ...top, complete: top.complete && result.complete };
+  return { ...top, complete: top.complete && result.complete && !result.skipped.some(skip => skip.reason === 'other-volume') };
 }

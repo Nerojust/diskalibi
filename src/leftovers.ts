@@ -10,13 +10,17 @@ const APP_ID = /^[a-z]{2,}(\.[a-z0-9_-]+){2,}$/i;
 /** The first two parts of an app ID name its maker: com.acme.film -> com.acme */
 const maker = (id: string): string => id.toLowerCase().split('.').slice(0, 2).join('.');
 
+/** Spotlight can be off or half-built. Trust it only if it knows most of the apps we can see. */
+export const spotlightWorks = (found: Set<string>, listed: string[]): boolean =>
+  found.size > 0 && listed.filter(app => found.has(app)).length * 2 > listed.length;
+
 async function systemApps(): Promise<string[]> {
   const { stdout } = await run('/usr/bin/mdfind', ["kMDItemContentType == 'com.apple.application-bundle'"], { maxBuffer: 64_000_000 });
   const apps = new Set(stdout.split('\n').filter(Boolean));
-  if (!apps.size) return []; // Spotlight is off, so the list cannot be trusted.
-  for (const dir of ['/Applications', join(homedir(), 'Applications')]) {
-    for (const name of await readdir(dir).catch(() => [])) if (name.endsWith('.app')) apps.add(join(dir, name));
-  }
+  const listed = (await Promise.all(['/Applications', join(homedir(), 'Applications')].map(async dir =>
+    (await readdir(dir).catch(() => [])).filter(name => name.endsWith('.app')).map(name => join(dir, name))))).flat();
+  if (!spotlightWorks(apps, listed)) return [];
+  for (const app of listed) apps.add(app);
   const ids: string[] = [];
   const queue = [...apps];
   await Promise.all(Array.from({ length: 8 }, async () => {
