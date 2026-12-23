@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { lockProblem, parseMounts } from './guard.ts';
-import { cacheFolder, networkHome, procProcesses, readMounts, receiptNotes, userFolders, xdg } from './linux.ts';
+import { cacheFolder, movedFolders, networkHome, outsideUnseen, procProcesses, readMounts, receiptNotes, userFolders, xdg } from './linux.ts';
 import { systemProcesses } from './processes.ts';
 import { RULES } from './rules.ts';
 import type { Rule } from './types.ts';
@@ -19,6 +19,8 @@ export type Platform = {
   personal: string[];
   /** Personal folders this user has under other names. Undefined when they cannot be known. */
   userFolders?: (home: string) => Promise<string[] | undefined>;
+  /** More folders like those in `never`, where this user moved them. */
+  movedFolders?: (home: string) => Promise<string[]>;
   /** Why nothing in this home folder may be removed. */
   homeProblem?: (home: string) => Promise<string | undefined>;
   /** Nothing here, or around it, may ever be removed. */
@@ -87,25 +89,26 @@ const LINUX_RULES = [
 ];
 
 const LINUX_PERSONAL = ['Desktop', 'Documents', 'Downloads', 'Music', 'Pictures', 'Videos', 'Public', 'Templates'];
-const LINUX_GUARDED = ['.var/app', 'snap', '.config', '.local/share', '.mozilla', '.thunderbird', '.password-store', '.wine', '.steam'];
+const LINUX_GUARDED = ['.var/app', 'snap', '.config', '.local/share', '.local/state', '.mozilla', '.thunderbird', '.password-store', '.wine', '.steam'];
 
 export const linux: Platform = {
   id: 'linux',
   private: [...LINUX_PERSONAL, ...LINUX_GUARDED],
   personal: LINUX_PERSONAL,
   userFolders: home => userFolders(home, LINUX_PERSONAL),
-  homeProblem: async home => networkHome(home, await readMounts()),
+  movedFolders: home => movedFolders(home),
+  homeProblem: async home => home === '/' ? 'your home folder is the whole disk' : networkHome(home, await readMounts()),
   never: [...LINUX_GUARDED, ...KEYS],
   unsearched: LINUX_GUARDED,
   installers: new Set(['.deb', '.rpm', '.iso']),
   rules: LINUX_RULES,
-  // Edit history, environments, downloaded AI models, and files rclone has not uploaded yet.
-  realData: new Set(['JetBrains', 'Google', 'pypoetry', 'huggingface', 'torch', 'lm-studio', 'gpt4all', 'whisper', 'kagglehub', 'modelscope', 'rclone']),
+  // Edit history, environments, downloaded AI models, and files that cloud tools have not uploaded yet.
+  realData: new Set(['JetBrains', 'Google', 'pypoetry', 'huggingface', 'torch', 'lm-studio', 'gpt4all', 'whisper', 'kagglehub', 'modelscope', 'llama.cpp', 'rclone', 'onedriver', 'gdfuse']),
   hasLeftovers: false,
   caches: home => cacheFolder(home),
   dataDir: home => join(xdg('XDG_DATA_HOME', home, '.local/share'), 'diskalibi'),
   mounts: async () => (await readMounts()).map(mount => mount.path),
-  running: () => procProcesses(),
+  running: async () => [...await procProcesses(), ...await outsideUnseen()],
   lockProblem: path => lockProblem(path, process.getuid!(), []),
   // A full path always starts with a slash, so it cannot be mistaken for an option.
   trash: async path => { await run('gio', ['trash', path]); },

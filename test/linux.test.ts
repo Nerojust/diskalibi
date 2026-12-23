@@ -5,8 +5,9 @@ import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { test } from 'node:test';
 import { main, type Io } from '../src/cli.ts';
+import { execute } from '../src/execute.ts';
 import { check } from '../src/guard.ts';
-import { cacheFolder, networkHome, parseMountInfo, parseUserDirs, procProcesses, receiptNotes, userFolders, xdg } from '../src/linux.ts';
+import { cacheFolder, movedFolders, networkHome, outsideUnseen, parseMountInfo, parseUserDirs, procProcesses, receiptNotes, userFolders, xdg } from '../src/linux.ts';
 import { linux, type Platform } from '../src/platform.ts';
 import { plan } from '../src/plan.ts';
 import { containerProblem, findRunning, projectProblem } from '../src/processes.ts';
@@ -81,6 +82,9 @@ test('reads mounts, and stops for a home folder on the network', async t => {
   assert.match(networkHome('/net/homes/ann', mounts)!, /network/);
   assert.match(networkHome('/home/ann', [...mounts, { path: '/home', type: 'fuse.sshfs' }])!, /network/);
   assert.equal(networkHome('/nethomes/ann', [{ path: '/', type: 'btrfs' }, { path: '/net', type: 'cifs' }]), undefined);
+  assert.match(networkHome('/h', [{ path: '/', type: 'gpfs' }])!, /network/, 'unfamiliar disks count as shared');
+  assert.match(networkHome('/h', [{ path: '/', type: 'ext4' }, { path: '/', type: 'nfs' }])!, /network/, 'the later mount is the visible one');
+  assert.match((await linux.homeProblem!('/'))!, /whole disk/);
   assert.throws(() => parseMountInfo('nonsense'));
   const home = await tempHome(t);
   await put(join(home, 'x/disk/a'), 10);
@@ -91,7 +95,7 @@ test('reads mounts, and stops for a home folder on the network', async t => {
 test('settings for where files go count only inside the home folder', () => {
   assert.equal(xdg('XDG_DATA_HOME', '/h', '.local/share', {}), '/h/.local/share');
   assert.equal(xdg('XDG_DATA_HOME', '/h', '.local/share', { XDG_DATA_HOME: '/h/data' }), '/h/data');
-  for (const value of ['data', '/other/data', '', '/h', '/h/../x']) assert.equal(xdg('XDG_DATA_HOME', '/h', '.local/share', { XDG_DATA_HOME: value }), '/h/.local/share', value);
+  for (const value of ['data', '/other/data', '', '/h', '/h/', '/h//', '/h/./', '/h/x/../', '/h/../x']) assert.equal(xdg('XDG_DATA_HOME', '/h', '.local/share', { XDG_DATA_HOME: value }), '/h/.local/share', value);
 });
 
 test('a name that is not valid text makes its folder incomplete', async t => {
@@ -159,7 +163,7 @@ test('real Linux: sees a program running in a project', onLinux, async t => {
   const child = spawn('sleep', ['20'], { cwd: project });
   t.after(() => child.kill());
   await new Promise(done => child.once('spawn', done));
-  assert.ok((await procProcesses('/proc', none)).includes(`cwd:${project}/`));
+  assert.ok((await linux.running()).includes(`cwd:${project}/`));
 });
 
 test('real Linux: reads mounts, and spots what would stop a removal halfway', onLinux, async t => {
@@ -204,7 +208,7 @@ const free = { ...LINUX, lockProblem: async () => undefined };
 test('finds Linux caches, and leaves real data among them alone', async t => {
   const home = await tempHome(t);
   for (const path of ['.cache/yarn/v6/a', '.cache/google-chrome/Default/a', '.cache/Homebrew/downloads/a', '.gradle/caches/8/a', '.npm/_cacache/a']) await put(join(home, path), 2 * MB);
-  for (const name of ['some-app', 'JetBrains', 'Google', 'huggingface', 'torch', 'pypoetry', 'rclone', 'lm-studio']) await put(join(home, '.cache', name, 'a'), 2 * MB);
+  for (const name of ['some-app', 'JetBrains', 'Google', 'huggingface', 'torch', 'pypoetry', 'rclone', 'lm-studio', 'gpt4all', 'whisper', 'kagglehub', 'modelscope', 'llama.cpp', 'onedriver', 'gdfuse']) await put(join(home, '.cache', name, 'a'), 2 * MB);
   const { items } = await plan({ home, platform: free, limits: { cache: MB }, ...quiet });
   assert.deepEqual(items.filter(item => !item.review).map(item => item.ruleId).sort(), ['chrome', 'gradle', 'homebrew', 'npm', 'yarn']);
   assert.deepEqual(items.filter(item => item.review).map(item => item.path), [join(home, '.cache/some-app')]);
@@ -214,7 +218,7 @@ test('finds Linux caches, and leaves real data among them alone', async t => {
 test('follows a moved cache folder only inside home', async t => {
   assert.equal(cacheFolder('/h', {}), '/h/.cache');
   assert.equal(cacheFolder('/h', { XDG_CACHE_HOME: '/h/c' }), '/h/c');
-  for (const value of ['c', '/other', '/h']) assert.equal(cacheFolder('/h', { XDG_CACHE_HOME: value }), undefined, value);
+  for (const value of ['c', '/other', '/h', '/h/', '/h/./', '/h/x/../']) assert.equal(cacheFolder('/h', { XDG_CACHE_HOME: value }), undefined, value);
   const home = await tempHome(t);
   await put(join(home, '.cache/yarn/a'), 2 * MB);
   assert.deepEqual((await plan({ home, platform: { ...free, caches: () => undefined }, ...quiet })).items, []);
@@ -285,4 +289,89 @@ test('real Linux: the Trash takes a folder and can give it back', onLinux, async
   await rm(join(xdg('XDG_DATA_HOME', homedir(), '.local/share'), 'Trash/info', `${basename(path)}.trashinfo`));
   await access(join(path, 'a'));
   await rm(path, { recursive: true });
+});
+
+test('finds the list of personal folders where the settings say, and hides them in the report', async t => {
+  const home = await tempHome(t);
+  await put(join(home, 'Papiere/a'), 2 * MB);
+  await mkdir(join(home, 'settings'));
+  await writeFile(join(home, 'settings/user-dirs.dirs'), 'XDG_DOCUMENTS_DIR="$HOME/Papiere"\n');
+  assert.deepEqual(await userFolders(home, [], { XDG_CONFIG_HOME: join(home, 'settings') }), ['Papiere']);
+  await mkdir(join(home, '.config'));
+  await writeFile(join(home, '.config/user-dirs.dirs'), 'XDG_DOCUMENTS_DIR="$HOME/Papiere"\n');
+  assert.deepEqual((await scan({ home, platform: LINUX })).skipped.filter(skip => skip.path.endsWith('Papiere')).map(skip => skip.reason), ['private']);
+  await rm(join(home, '.config/user-dirs.dirs'));
+  await mkdir(join(home, '.config/user-dirs.dirs'));
+  assert.equal(await userFolders(home, [], {}), undefined, 'present but unreadable');
+});
+
+test('data and settings folders stay protected after being moved', async t => {
+  const home = await tempHome(t);
+  await put(join(home, 'data/Steam/x/a'), 10);
+  await mkdir(join(home, 'conf'));
+  await symlink(home, `${home}-link`);
+  t.after(() => rm(`${home}-link`));
+  const names = await movedFolders(home, { XDG_DATA_HOME: `${home}-link/data`, XDG_CONFIG_HOME: join(home, 'conf/'), XDG_STATE_HOME: `${home}/` });
+  assert.deepEqual(names.sort(), ['conf', 'data']);
+  const platform = { ...LINUX, movedFolders: async () => names };
+  assert.equal(await allowed(home, 'data/Steam/x', platform), false);
+  await put(join(home, 'data/app/package.json'), 10);
+  await put(join(home, 'data/app/yarn.lock'), 10);
+  await put(join(home, 'data/app/node_modules/x/a'), 10);
+  assert.equal((await sweep({ home, now: NOW, all: true, platform })).projects.length, 0);
+  assert.equal(typeof linux.movedFolders, 'function');
+});
+
+test('a failure while reading what runs is never taken for nothing running', async t => {
+  const root = await tempHome(t);
+  await proc(root, { 50: { command: ['node', 'x.js'], cwd: '/a' } });
+  await rm(join(root, '50/cmdline'));
+  await mkdir(join(root, '50/cmdline')); // Reading a folder fails with neither "gone" nor "not allowed".
+  await assert.rejects(procProcesses(root, none, 30));
+});
+
+test('a program in an unknown folder protects projects, unless its command or container says where it is', async t => {
+  const problem = async (program: Parameters<typeof proc>[1][number], run = none) => {
+    const root = await tempHome(t);
+    await proc(root, { 5: { command: ['editor'], cwd: '/elsewhere' }, 6: program });
+    return projectProblem('/home/ann/app', '/home/ann', await procProcesses(root, run, 30));
+  };
+  assert.match((await problem({ command: ['node', 'server.js'] }))!, /could not check/);
+  assert.match((await problem({ command: ['next-server (v15)'] }))!, /could not check/);
+  assert.equal(await problem({ command: ['node', '/srv/other/server.js'] }), undefined);
+  assert.equal(await problem({ command: ['postgres'] }), undefined);
+  const docker = async (tool: string, args: string[]) => (tool !== 'docker' ? none() : args[0] === 'context' ? 'default\tunix:///x' : args.includes('ps') ? ID : '/home/ann/other\n');
+  assert.equal(await problem({ command: ['node', 'server.js'], cgroup: `0::/system.slice/docker-${ID}.scope` }, docker), undefined);
+});
+
+test('containers without an ID, and hidden programs, stop the cleaning too', async t => {
+  for (const [cgroup, words] of [['0::/lxc.payload.dev/init.scope', /not allowed to ask/], ['0::/machine.slice/systemd-nspawn@x.service/payload', /not allowed to ask/]] as const) {
+    const root = await tempHome(t);
+    await proc(root, { 6: { command: ['nginx'], cwd: '/', cgroup } });
+    assert.match(containerProblem('/home/ann/app', await procProcesses(root, none, 30))!, words);
+  }
+  const root = await tempHome(t);
+  await proc(root, { 6: { command: ['nginx'], cwd: '/' } });
+  await rm(join(root, '1'), { recursive: true });
+  assert.match(containerProblem('/home/ann/app', await procProcesses(root, none, 30))!, /hides/);
+});
+
+test('inside a container, projects are left alone, because programs outside cannot be seen', async t => {
+  const root = await tempHome(t);
+  assert.deepEqual(await outsideUnseen([join(root, 'none')]), []);
+  assert.match((await projectProblem('/h/app', '/h', await outsideUnseen([await put(join(root, '.dockerenv'), 0)])))!, /could not check/);
+});
+
+test('sees a project running under the home folder\'s other name', async t => {
+  const top = await tempHome(t);
+  const home = join(top, 'var/ann');
+  for (const [name, bytes] of [['node_modules/x/a', 2 * MB], ['package.json', 10], ['yarn.lock', 10]] as const) await put(join(home, 'app', name), bytes);
+  await symlink(join(top, 'var'), join(top, 'home'));
+  const given = join(top, 'home/ann');
+  const running = async () => [`node ${given}/app/server.js`];
+  assert.equal((await plan({ home: given, platform: free, ...quiet, running })).items.length, 0);
+  const { items } = await plan({ home: given, platform: free, ...quiet });
+  assert.equal(items.length, 1);
+  const receipt = await execute(items.map(item => ({ ...item, selected: true })), { home: given, platform: free, settleMs: 0, tools: { running, mounts: async () => [], free: async () => 0 } });
+  assert.match(receipt.outcomes[0]!.reason!, /its project is running/);
 });

@@ -114,7 +114,7 @@ async function remove(item: Item, home: string, platform: Platform, tools: Tools
     const busy = findRunning(item.processes, commands);
     if (busy) return done('skipped', 0, `${busy} is running`);
     if (item.project) {
-      const running = await projectProblem(item.project, await realpath(home), commands);
+      const running = await projectProblem(item.project, await realpath(home), commands, home);
       if (running) return done('skipped', 0, running);
       if (await projectAge(item.project) > (item.projectNewest ?? 0)) return done('skipped', 0, 'its project changed after you reviewed it');
       const problem = await gitProblem(path);

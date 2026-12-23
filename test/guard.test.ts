@@ -144,3 +144,10 @@ test('spots what would stop a removal halfway', macOnly, async t => {
   const pinned = await lockProblem(path).finally(() => execFileSync('/usr/bin/chflags', ['nouappnd', join(home, 'a')]));
   assert.match(pinned!, /locked/);
 });
+
+test('refuses everything when run as administrator', async t => {
+  const home = await tempHome(t);
+  await put(join(home, 'cache/x/a'), 10);
+  const verdict = await check(join(home, 'cache/x'), { home, within: home, uid: 0, ...quiet });
+  assert.match((verdict as { reason: string }).reason, /administrator/);
+});

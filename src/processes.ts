@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 
 /** Stands for not knowing where programs are running. */
-const UNKNOWN = 'cwd:?';
+export const UNKNOWN = 'cwd:?';
 /** Files that mark the top of a workspace or git project. */
 const TOPS = ['.git', 'pnpm-workspace.yaml', 'package.json', 'Cargo.toml', 'settings.gradle', 'settings.gradle.kts'];
 const SHELL = /^-?(\S*\/)?(zsh|bash|sh|fish|login|tmux|screen)( |$)/;
@@ -57,6 +57,8 @@ export async function systemProcesses(run = runTool): Promise<string[]> {
 export const NO_ANSWER = 'box:?';
 /** Stands for containers this user may not ask about. */
 const NOT_ALLOWED = 'box:!';
+/** Stands for a computer that does not show other people's programs. */
+export const HIDDEN = 'box:hidden';
 /** The background programs that show each tool should have an answer. */
 const ENGINES = {
   docker: /^(\S*\/)?(com\.docker\.(backend|virtualization)|dockerd|colima)( |$)|^(\S*\/)?limactl .*colima|^\S*\/OrbStack\.app\/|^\/Applications\/Rancher Desktop\.app\//,
@@ -94,7 +96,8 @@ export async function containerFolders(commands: string[], run = runTool, runnin
         if (!ids.length) continue;
         const text = await run(tool, [...context, 'inspect', '--format', '{{range .Mounts}}{{println .Source}}{{end}}', ...ids]).catch(() => undefined);
         if (text === undefined) return [NO_ANSWER];
-        for (const line of text.split('\n').filter(Boolean)) {
+        // Monitoring tools mount the whole disk (/) without using any project, so that alone means nothing.
+        for (const line of text.split('\n').filter(line => line && line !== '/')) {
           const folder = line.replace(/^\/host_mnt(?=\/)/, '');
           for (const place of [folder, await realpath(folder).catch(() => folder)]) folders.add(`box:${place}/`);
         }
@@ -114,6 +117,7 @@ const plain = (text: string): string => text.normalize('NFC').toLowerCase();
 export function containerProblem(path: string, commands: string[]): string | undefined {
   if (commands.includes(NO_ANSWER)) return 'Docker or Podman is running but did not answer; quit it and try again';
   if (commands.includes(NOT_ALLOWED)) return 'a container is running that you are not allowed to ask about; stop it and try again';
+  if (commands.includes(HIDDEN)) return 'this computer hides other people\'s programs, so a container may be using it';
   const own = plain(`${path}/`);
   const used = commands.some(command => command.startsWith('box:') && (own.startsWith(plain(command.slice(4))) || plain(command.slice(4)).startsWith(own)));
   return used ? 'a running container uses it' : undefined;
@@ -124,12 +128,14 @@ export function containerProblem(path: string, commands: string[]): string | und
  * workspace or git project around it. The Mac's disk usually ignores case and
  * how accents are stored, so this does too.
  */
-export async function projectProblem(project: string, home: string, commands: string[]): Promise<string | undefined> {
+export async function projectProblem(project: string, home: string, commands: string[], given = home): Promise<string | undefined> {
   if (commands.includes(UNKNOWN)) return 'could not check whether its project is running';
   const box = containerProblem(project, commands);
   if (box) return box;
   const lines = commands.map(plain);
-  if (lines.some(line => line.includes(`${plain(project)}/`))) return 'its project is running';
+  // The home folder can have two names, such as /home/ann and /var/home/ann, and programs may use either.
+  const names = [project, project.startsWith(`${home}/`) ? given + project.slice(home.length) : project];
+  if (lines.some(line => names.some(name => line.includes(`${plain(name)}/`)))) return 'its project is running';
   let above: string[] = [];
   const parents: string[] = [];
   for (let folder = dirname(project); folder !== home && folder !== dirname(folder); folder = dirname(folder)) {

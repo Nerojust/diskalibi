@@ -20,7 +20,7 @@ export async function sweep(options: SweepOptions): Promise<{ projects: Found[];
   const limits = { ...LIMITS, ...options.limits };
   const home = await realpath(options.home);
   const { dev } = await lstat(home);
-  const avoid = new Set([...platform.unsearched, ...(all ? [] : [...platform.private, ...(await personalFolders(platform, home)).names])].map(name => join(home, name)));
+  const avoid = new Set([...platform.unsearched, ...await platform.movedFolders?.(home) ?? [], ...(all ? [] : [...platform.private, ...(await personalFolders(platform, home)).names])].map(name => join(home, name)));
   const projects: Found[] = [];
   const files: Found[] = [];
   const blocked: string[] = [];

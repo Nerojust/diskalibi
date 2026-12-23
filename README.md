@@ -64,6 +64,8 @@ It tries very hard not to.
   - Leftovers from removed apps aren't searched for, and data from Flatpak and Snap apps is off limits.
   - The Trash needs the `gio` command, which most desktops have. Without it, only permanent deletion is offered.
   - If your home folder is on a network disk, you get the report but no cleaning.
+  - It can't always see which folder another account's programs run in, such as a service or something started with `sudo`. If one looks like it could be running a project, projects are left alone, but it can miss some.
+  - An open Toolbox or Distrobox container uses your whole home folder, so close it first. A container that has the whole disk (`/`) is ignored.
   - Files an administrator locked with `chattr +i` aren't noticed. Removing a folder that holds one could stop halfway, and the receipt would say so.
   - On Windows (WSL), Linux gets the space back, but Windows doesn't get it automatically.
 - **The first run is a guess.** It has no history yet, so it estimates growth from file dates.

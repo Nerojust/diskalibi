@@ -18,6 +18,8 @@ export type CheckOptions = {
   expect?: Identity;
   deviceOf?: (path: string) => Promise<number>;
   mounts?: () => Promise<string[]>;
+  /** The user's number; 0 is the administrator. */
+  uid?: number;
 };
 
 /** Removing something here would remove it from other devices, and perhaps other people. */
@@ -61,7 +63,7 @@ const MAC_PINS = ['-flags', '+uchg,schg,uappnd,sappnd'];
 export async function lockProblem(path: string, user = process.getuid!(), pins = MAC_PINS): Promise<string | undefined> {
   try {
     await access(dirname(path), constants.W_OK | constants.X_OK);
-    const find = async (...args: string[]) => (await promisify(execFile)('/usr/bin/find', args)).stdout;
+    const find = async (...args: string[]) => (await promisify(execFile)(pins.length ? '/usr/bin/find' : 'find', args)).stdout;
     // ponytail: Linux's own lock (chattr +i) is not detected; lsattr could, if anyone meets it.
     const signs = pins.length ? [...pins, '-o', '-acl'] : ['!', '-user', String(user)];
     const found = (pins.length && await find(dirname(path), '-maxdepth', '0', ...pins, '-print')) || await find(path,
@@ -85,7 +87,8 @@ export async function check(path: string, options: CheckOptions): Promise<Verdic
 const no = (reason: string): Verdict => ({ ok: false, reason });
 
 async function decide(path: string, options: CheckOptions): Promise<Verdict> {
-  const { platform = thisPlatform(), expect, deviceOf = deviceOfPath, mounts = platform.mounts } = options;
+  const { platform = thisPlatform(), expect, deviceOf = deviceOfPath, mounts = platform.mounts, uid = process.getuid?.() } = options;
+  if (uid === 0) return no('diskalibi does not remove anything as administrator');
   const info = await lstat(path);
   if (info.isSymbolicLink()) return no('it is a link');
   if (!info.isDirectory() && !info.isFile()) return no('it is not a file or folder');
@@ -98,7 +101,7 @@ async function decide(path: string, options: CheckOptions): Promise<Verdict> {
   if (!isIn(real, within)) return no('it is outside its expected location');
   if (!isIn(real, home) || has(home, real)) return no('it is not inside your home folder');
   if (platform.systemArea && dirname(real).toLowerCase() === join(home, platform.systemArea).toLowerCase()) return no('it is a system area');
-  for (const name of platform.never) {
+  for (const name of [...platform.never, ...await platform.movedFolders?.(home) ?? []]) {
     const blocked = join(home, name);
     if (has(real, blocked) || has(blocked, real)) return no('it holds personal data');
   }

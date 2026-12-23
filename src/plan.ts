@@ -85,7 +85,7 @@ export async function plan(options: PlanOptions): Promise<Plan> {
     const box = containerProblem(path, commands);
     if (box) return skip(name, box, bytes);
     if (project) {
-      const running = await projectProblem(project, home, commands);
+      const running = await projectProblem(project, home, commands, options.home);
       if (running) return skip(name, running, bytes);
       projectNewest = await projectAge(project, signal);
       if (projectNewest === Infinity) return skip(name, 'part of its project could not be read', bytes);
