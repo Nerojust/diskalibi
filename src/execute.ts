@@ -5,7 +5,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { check } from './guard.ts';
 import { dataDir } from './history.ts';
-import { findRunning, systemProcesses } from './processes.ts';
+import { findRunning, isProjectRunning, systemProcesses } from './processes.ts';
 import { gitProblem } from './projects.ts';
 import { measure, projectAge } from './scan.ts';
 import type { Item, Outcome, Receipt } from './types.ts';
@@ -45,6 +45,17 @@ const isGone = async (path: string): Promise<boolean> => lstat(path).then(() => 
 export async function execute(items: Item[], options: ExecuteOptions): Promise<Receipt> {
   const { home, signal, settleMs = 1000, progress } = options;
   const tools = { ...systemTools(home), ...options.tools };
+  // Listing programs takes a moment, so items removed within a few seconds share one list.
+  const { running } = tools;
+  let list: Promise<string[]> | undefined;
+  let listedAt = 0;
+  tools.running = () => {
+    if (!list || Date.now() - listedAt > 3000) {
+      list = running();
+      listedAt = Date.now();
+    }
+    return list;
+  };
   const data = dataDir(home);
   // On a full disk nothing can be written, and that is when cleaning matters most.
   let saved = true;
@@ -96,7 +107,7 @@ async function remove(item: Item, home: string, tools: Tools): Promise<Outcome> 
     const busy = findRunning(item.processes, commands);
     if (busy) return done('skipped', 0, `${busy} is running`);
     if (item.project) {
-      if (commands.some(line => line.includes(`${item.project}/`))) return done('skipped', 0, 'its project is running');
+      if (isProjectRunning(item.project, commands)) return done('skipped', 0, 'its project is running');
       if (await projectAge(item.project) > (item.projectNewest ?? 0)) return done('skipped', 0, 'its project changed after you reviewed it');
       const problem = await gitProblem(path);
       if (problem) return done('skipped', 0, problem);

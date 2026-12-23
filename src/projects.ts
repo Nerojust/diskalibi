@@ -10,11 +10,11 @@ const LOCKFILES = ['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnp
 /** Folders a project can rebuild, recognised by the files next to them. */
 export const KINDS: Kind[] = [
   { id: 'node-modules', name: 'node_modules', folder: 'node_modules', beside: [['package.json'], LOCKFILES],
-    cost: 'Run your package manager\'s install to get it back', source: 'https://docs.npmjs.com/cli/v11/configuring-npm/folders' },
+    cost: 'Run your package manager\'s install to get it back; any edits you made inside are lost', source: 'https://docs.npmjs.com/cli/v11/configuring-npm/folders' },
   { id: 'rust-target', name: 'Rust build', folder: 'target', beside: [['Cargo.toml'], ['Cargo.lock']], inside: ['CACHEDIR.TAG', '.rustc_info.json'],
     cost: 'The next cargo build starts from scratch', source: 'https://doc.rust-lang.org/cargo/reference/build-cache.html' },
   { id: 'pods', name: 'CocoaPods', folder: 'Pods', beside: [['Podfile'], ['Podfile.lock']],
-    cost: 'Run pod install to get it back', source: 'https://guides.cocoapods.org/using/using-cocoapods.html' },
+    cost: 'Run pod install to get it back; any edits you made inside are lost', source: 'https://guides.cocoapods.org/using/using-cocoapods.html' },
   { id: 'gradle-build', name: 'Gradle build', folder: 'build', beside: [['build.gradle', 'build.gradle.kts']],
     cost: 'The next Gradle build starts from scratch; any debug APK there goes too', source: 'https://docs.gradle.org/current/userguide/directory_layout.html' },
   { id: 'next-build', name: 'Next.js build', folder: '.next', beside: [['package.json']],
@@ -39,6 +39,12 @@ export async function buildFolderKind(path: string): Promise<Kind | undefined> {
 const GRADLE_MAKES = new Set(['intermediates', 'outputs', 'classes', 'tmp', 'generated', 'kotlin', 'reports', 'test-results', 'libs', 'distributions',
   'resources', 'publications', 'cache', 'caches', 'compose', 'kspCaches', 'jacoco', 'docs', 'install', 'scripts', 'spotless', 'native', 'konan', 'cinterop',
   'processedResources', 'kotlinToolingMetadata', 'android-profile', 'dependencyUpdates', 'packages', 'js', 'wasm', 'bin', '.transforms', '.cxx', 'gmpAppId', 'gmpAppId.txt', '.DS_Store', '.last_build_id']);
+const RUST_MAKES = new Set(['debug', 'release', 'doc', 'package', 'tmp', 'build', 'criterion', 'nextest', 'rust-analyzer', 'CACHEDIR.TAG',
+  '.rustc_info.json', '.rustdoc_fingerprint.json', '.future-incompat-report.json', '.fingerprint', '.DS_Store']);
+/** Folders named after a platform, such as aarch64-apple-darwin or wasm32-wasip1. */
+const PLATFORM = /^(wasm(32|64)-[a-z0-9-]+|[a-z0-9_]+-[a-z0-9_]+-[a-z0-9_-]+|flycheck\d*)$/;
+const VERSION_CONTROL = new Set(['.git', '.hg', '.svn', '.jj']);
+const PRIVATE_FILE = /(-keypair\.json|\.(jks|keystore|p8|p12|pfx|pem|key|mobileprovision|db|db3|sqlite|sqlite3|realm|docx?|xlsx?|pptx?|odt|rtf|pdf|psd|ai|sketch|fig|pages|numbers))$|^\.env(\..+)?$/i;
 const FINISHED = /\.(apk|aab|aar|ipa|dmg|pkg|app|xcarchive|msi|deb|rpm|appimage)$/i;
 
 /** Judged by folder names, as an app's own name may contain "debug". */
@@ -50,21 +56,31 @@ function isDebug(path: string): boolean {
 /** Watches the contents of an item for things nobody could rebuild. */
 export function inspector(root: string, kindId?: string) {
   let keep: string | undefined;
+  let secret: string | undefined;
+  let strange: string | undefined;
   let decide: string | undefined;
-  const visit = (path: string): void => {
+  const visit = (path: string, isFolder: boolean): void => {
     const inside = relative(root, path);
     const name = basename(path);
     if (name === 'LocalHistory') keep ??= 'it holds a code editor\'s history of your edits';
     if (!kindId) return;
-    if (name === '.git') keep ??= 'a git project is inside it';
-    if (name === 'sqflite_common_ffi') keep ??= 'it holds a database';
-    if (kindId !== 'gradle-build' && kindId !== 'rust-target') return;
     const parts = inside.split('/');
-    if (kindId === 'gradle-build' && parts.length === 1 && !GRADLE_MAKES.has(name)) decide ??= `${name}, which Gradle may not have made`;
-    if (isDebug(inside)) return;
-    if (FINISHED.test(name) || name === 'mapping.txt' || (parts.length > 1 && (parts[0] === 'libs' || parts[0] === 'distributions'))) decide = decide?.includes('may not') ? decide : decide ?? `finished files (${name})`;
+    if (kindId === 'xcode-derived') {
+      if (parts.includes('Products') && FINISHED.test(name) && !isDebug(inside)) decide ??= `a finished app (${name})`;
+      return;
+    }
+    if (VERSION_CONTROL.has(name)) keep ??= 'a git project or similar is inside it';
+    if (name === 'sqflite_common_ffi') keep ??= 'it holds a database';
+    // Packages ship example keys and settings, so these two would always be flagged.
+    if (kindId === 'node-modules' || kindId === 'pods') return;
+    if (PRIVATE_FILE.test(name) && name !== 'debug.keystore') secret ??= `keys or data (${name})`;
+    const known = kindId === 'gradle-build' ? GRADLE_MAKES.has(name) : kindId !== 'rust-target' || RUST_MAKES.has(name) || PLATFORM.test(name);
+    if (parts.length === 1 && !known) strange ??= `${name}, which the build may not have made`;
+    if (isDebug(inside) || (kindId !== 'gradle-build' && kindId !== 'rust-target')) return;
+    const program = kindId === 'rust-target' && !isFolder && parts.at(-2) === 'release' && !name.includes('.');
+    if (FINISHED.test(name) || program || name === 'mapping.txt' || (parts.length > 1 && (parts[0] === 'libs' || parts[0] === 'distributions'))) decide ??= `finished files (${name})`;
   };
-  return { visit, result: () => ({ keep, decide }) };
+  return { visit, result: () => ({ keep, decide: secret ?? strange ?? decide }) };
 }
 
 /** Asks git about a build folder. Returns why it must stay, if it must. */

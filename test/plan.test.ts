@@ -336,3 +336,69 @@ test('"debug" in an app\'s name does not make its release disposable', async t =
   const { items } = await make(home);
   assert.deepEqual(items.map(item => [item.name, item.selected]).sort(), [['Gradle build: a', false], ['Gradle build: b', false], ['Gradle build: c', true]]);
 });
+
+test('keys, databases and documents make a build folder need a decision, even in debug', async t => {
+  const home = await tempHome(t);
+  const rust = ['target/deploy/prog-keypair.json', 'target/debug/app.sqlite', 'target/notes.md', 'target/release/mytool'];
+  for (const [index, file] of rust.entries()) {
+    await put(join(home, `r${index}`, file), 2 * MB);
+    for (const marker of ['Cargo.toml', 'Cargo.lock', 'target/CACHEDIR.TAG']) await put(join(home, `r${index}`, marker), 10);
+  }
+  for (const [index, file] of ['outputs/release.jks', 'docs/thesis.docx', 'intermediates/debug/.env'].entries()) await gradle(home, `g${index}`, file);
+  for (const [index, file] of ['standalone/prod.db', 'standalone/.env.local'].entries()) {
+    await put(join(home, `n${index}/.next`, file), 2 * MB);
+    await put(join(home, `n${index}/package.json`), 10);
+  }
+  const { items } = await make(home);
+  assert.equal(items.length, 9);
+  for (const item of items) {
+    assert.equal(item.selected, false, item.path);
+    assert.match(item.cost, /^Contains /, item.path);
+  }
+});
+
+test('ordinary build output stays ticked', async t => {
+  const home = await tempHome(t);
+  await gradle(home, 'app', 'intermediates/signing/debug.keystore');
+  for (const file of ['debug/app', 'debug/deps/libx.rlib', 'release/deps/libx.rlib', 'aarch64-apple-darwin/debug/app', '.rustc_info.json']) await put(join(home, 'rs/target', file), MB);
+  for (const file of ['Cargo.toml', 'Cargo.lock']) await put(join(home, 'rs', file), 10);
+  await put(join(home, 'js/node_modules/psl/.env'), 2 * MB);
+  for (const file of ['package.json', 'yarn.lock']) await put(join(home, 'js', file), 10);
+  const { items } = await make(home);
+  assert.deepEqual(items.map(item => item.selected), [true, true, true]);
+});
+
+test('says that edits inside node_modules and Pods are lost', () => {
+  for (const id of ['node-modules', 'pods']) assert.match(KINDS.find(kind => kind.id === id)!.cost, /edits you made inside/);
+});
+
+test('other kinds of version control inside are respected too', async t => {
+  const home = await tempHome(t);
+  await put(join(home, 'app/node_modules/lib/.hg/store'), 2 * MB);
+  for (const file of ['package.json', 'yarn.lock']) await put(join(home, 'app', file), 10);
+  assert.deepEqual((await make(home)).items, []);
+});
+
+test('recent work in a source folder that happens to be called build counts', async t => {
+  const home = await tempHome(t);
+  await put(join(home, 'app/node_modules/x'), 2 * MB);
+  for (const file of ['package.json', 'yarn.lock', 'build/tasks.js']) await put(join(home, 'app', file), 10);
+  await age(join(home, 'app/build/tasks.js'), 2);
+  assert.deepEqual((await make(home)).items, []);
+});
+
+test('notices a project running from its own folder, whatever the letter case', async t => {
+  const home = await tempHome(t);
+  await put(join(home, 'Srv/node_modules/x'), 2 * MB);
+  for (const file of ['package.json', 'yarn.lock']) await put(join(home, 'Srv', file), 10);
+  for (const line of [`cwd:${home}/srv/`, `node ${home}/srv/index.js`]) assert.deepEqual((await make(home, { running: async () => [line] })).items, [], line);
+});
+
+test('finished apps in Xcode build data need a decision; debug builds do not', async t => {
+  const home = await tempHome(t);
+  await put(join(home, 'Library/Developer/Xcode/DerivedData/A/Build/Products/Release-iphoneos/A.app/A'), 2 * MB);
+  await put(join(home, 'Library/Developer/Xcode/DerivedData/B/Build/Products/Debug-iphonesimulator/B.app/B'), 2 * MB);
+  await put(join(home, 'Library/Developer/Xcode/DerivedData/B/SourcePackages/checkouts/lib/.git/x'), 10);
+  const { items } = await make(home);
+  assert.deepEqual(items.map(item => [basename(item.path), item.selected]).sort(), [['A', false], ['B', true]]);
+});

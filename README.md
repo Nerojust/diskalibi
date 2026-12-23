@@ -21,7 +21,8 @@ npx diskalibi receipt    # what the last cleanup really freed
 ## What it promises
 - Nothing is removed until you confirm. Items that need your decision start unticked.
 - What you confirm is deleted permanently, so the space comes back straight away. Use `--trash` if you want an undo.
-- A build folder is left alone if git tracks or does not ignore anything in it, or if another git project is inside. It starts unticked if it holds finished apps or files Gradle may not have made.
+- A build folder is left alone if git tracks or does not ignore anything in it, or if another git project is inside. It starts unticked if it holds finished apps, keys, databases, documents or files the build may not have made.
+- `node_modules` and `Pods` are the exception: packages ship files like that, so they are not checked for them. Any edits you made inside those two are lost.
 - Anything changed, copied or unpacked in the last 14 days is left alone, as is a known cache whose tool is running. Both are checked again just before removal.
 - It never follows links, never touches another disk or a connected iPhone, and never asks for your password.
 - Photos, Mail, Messages, keys and cloud folders it recognises, such as Dropbox, OneDrive, Google Drive and Syncthing, are never touched. Other synced folders look like ordinary ones. If iCloud syncs your Desktop and Documents, removing items there with `--all` removes them from your other devices too.
@@ -39,7 +40,6 @@ Exit codes: 0 finished, 1 something could not be removed, 2 nothing done (wrong 
 - The first run has no history, so growth is estimated from file creation dates.
 - With `--trash`, space comes back only when you empty the Trash, and caches cleared by their own tool (npm and Yarn) are left out.
 - `npx` uses npm's cache while it runs diskalibi, so that cache is skipped. Install with `npm install -g diskalibi` to clean it.
-- A project running with a relative path (such as `node server.js`) is not recognised as running.
 - Custom cache locations are not detected.
 
 ## As a library

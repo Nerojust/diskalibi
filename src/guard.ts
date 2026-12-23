@@ -27,7 +27,7 @@ const NEVER = [
 ];
 
 /** Removing something here would remove it from other devices, and perhaps other people. */
-const CLOUD = /^(dropbox|onedrive|google ?drive|my drive|icloud ?drive|nextcloud|owncloud|pcloud ?drive|synology ?drive|proton ?drive|yandex\.disk|creative cloud files|box sync|megasync)( .*)?$/i;
+const CLOUD = /^(dropbox|onedrive|google ?drive|my drive|icloud ?drive|nextcloud|owncloud|pcloud ?drive|synology ?drive|proton ?drive|yandex\.disk|creative cloud files|box sync|megasync)( .*)?$|(^| )dropbox( |$)/i;
 /** Ordinary words, so these only count directly inside the home folder. */
 const CLOUD_IN_HOME = /^(box|mega|sync|syncthing|tresorit|seafile)( .*)?$/i;
 /** Files that sync programs leave at the top of a synced folder. */

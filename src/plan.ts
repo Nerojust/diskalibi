@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import { check } from './guard.ts';
 import { inside } from './history.ts';
 import { findLeftovers } from './leftovers.ts';
-import { findRunning, systemProcesses } from './processes.ts';
+import { findRunning, isProjectRunning, systemProcesses } from './processes.ts';
 import { gitProblem, inspector, KINDS } from './projects.ts';
 import { RULES } from './rules.ts';
 import { measure, projectAge } from './scan.ts';
@@ -85,7 +85,7 @@ export async function plan(options: PlanOptions): Promise<Plan> {
     let changed = newest;
     let projectNewest: number | undefined;
     if (project) {
-      if (commands.some(line => line.includes(`${project}/`))) return skip(name, 'its project is running', bytes);
+      if (isProjectRunning(project, commands)) return skip(name, 'its project is running', bytes);
       projectNewest = await projectAge(project, signal);
       if (projectNewest === Infinity) return skip(name, 'part of its project could not be read', bytes);
       changed = Math.max(newest, projectNewest);
@@ -132,7 +132,7 @@ export async function plan(options: PlanOptions): Promise<Plan> {
     for (const path of paths) {
       await add({
         ruleId: rule.id, name: rule.items === 'whole' ? rule.name : `${rule.name}: ${basename(path)}`, path, within: location,
-        why: rule.why, cost: rule.cost, command, processes: rule.processes, review: rule.review,
+        why: rule.why, cost: rule.cost, kindId: rule.id === 'xcode-derived' ? rule.id : undefined, command, processes: rule.processes, review: rule.review,
       }).catch(() => skip(rule.name, 'it could not be checked'));
     }
   }

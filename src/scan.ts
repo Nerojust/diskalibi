@@ -1,7 +1,7 @@
 import { lstat, readdir, realpath, statfs } from 'node:fs/promises';
 import type { Stats } from 'node:fs';
 import { join } from 'node:path';
-import { KINDS } from './projects.ts';
+import { buildFolderKind } from './projects.ts';
 import type { Folder, Scan, Skip } from './types.ts';
 
 /** Folders macOS asks permission for, or that hold personal data. */
@@ -22,8 +22,8 @@ export type ScanOptions = {
   signal?: AbortSignal;
   onProgress?: (files: number) => void;
   deviceOf?: (path: string) => Promise<number>;
-  /** Folder names to leave out. */
-  ignore?: Set<string>;
+  /** Folders to leave out. */
+  ignore?: (path: string) => Promise<boolean>;
   /** Judge age by files alone, so removing a neighbouring folder does not count as a change. */
   filesOnly?: boolean;
   /** Called for everything found. */
@@ -75,7 +75,7 @@ export async function scan(options: ScanOptions): Promise<Scan> {
     for (const entry of entries) {
       const path = join(node.path, entry.name);
       if (entry.isDirectory()) {
-        if (ignore?.has(entry.name)) continue;
+        if (await ignore?.(path)) continue;
         onEntry?.(path, true);
         if (hidden.has(path)) {
           node.complete = false;
@@ -147,6 +147,6 @@ export async function measure(path: string, options: Omit<ScanOptions, 'home' | 
 
 /** When a project's own files last changed, leaving build folders out. Infinity when some cannot be read. */
 export async function projectAge(project: string, signal?: AbortSignal): Promise<number> {
-  const { newest, complete } = await measure(project, { signal, filesOnly: true, ignore: new Set(KINDS.map(kind => kind.folder)) });
+  const { newest, complete } = await measure(project, { signal, filesOnly: true, ignore: async path => Boolean(await buildFolderKind(path)) });
   return complete ? newest : Infinity;
 }

@@ -108,7 +108,7 @@ test('in personal folders allows only build folders and single files', async t =
 
 test('refuses cloud-synced folders under any of their usual names', async t => {
   const home = await tempHome(t);
-  for (const name of ['Dropbox (Personal)', 'OneDrive - Contoso', 'Box', 'Nextcloud', 'Google Drive', 'MEGA']) {
+  for (const name of ['Dropbox (Personal)', 'OneDrive - Contoso', 'Box', 'Nextcloud', 'Google Drive', 'MEGA', 'Acme Dropbox']) {
     await put(join(home, name, 'x/file'), 10);
     assert.equal((await check(join(home, name, 'x'), { home, within: home, ...quiet })).ok, false, name);
   }
