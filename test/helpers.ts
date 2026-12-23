@@ -50,7 +50,7 @@ export const onMac = process.platform === 'darwin';
 export const macOnly = { skip: !onMac };
 export const onLinux = { skip: process.platform !== 'linux' };
 /** The Mac's rules, usable on any system. Checks that need Mac tools have their own tests. */
-export const MAC: Platform = onMac ? mac : { ...mac, mounts: async () => [], running: async () => [], lockProblem: async () => undefined };
+export const MAC: Platform = onMac ? mac : { ...mac, mounts: async () => [], running: async () => [], lockProblem: async () => undefined, hasTrash: async () => true };
 
 export const check: typeof guard.check = (path, options) => guard.check(path, { platform: MAC, ...options });
 export const scan: typeof scanning.scan = options => scanning.scan({ platform: MAC, ...options });

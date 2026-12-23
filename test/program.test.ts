@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { access, chmod, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -109,17 +109,20 @@ test('the report still finishes when its scan cannot be saved', async t => {
 });
 
 test('finding the biggest folders stays quick with very many of them', () => {
-  const folders: Record<string, { bytes: number }> = { '/h': { bytes: 1e12 }, '/h/a': { bytes: 1e12 }, '/h/a/b': { bytes: 9e11 } };
-  for (let i = 0; i < 20_000; i++) folders[`/h/a/b/${i}`] = { bytes: 2e6 };
+  const [home, a, b] = [['h'], ['h', 'a'], ['h', 'a', 'b']].map(parts => sep + join(...parts)) as [string, string, string];
+  const folders: Record<string, { bytes: number }> = { [home]: { bytes: 1e12 }, [a]: { bytes: 1e12 }, [b]: { bytes: 9e11 } };
+  for (let i = 0; i < 20_000; i++) folders[join(b, String(i))] = { bytes: 2e6 };
   const start = Date.now();
-  assert.equal(biggest(folders, '/h')[0]![0], '/h/a/b');
+  assert.equal(biggest(folders, home)[0]![0], b);
   assert.ok(Date.now() - start < 3000, String(Date.now() - start));
 });
 
 test('saving from several runs at once works, and names the local day', async t => {
   const dir = await tempHome(t);
   const scan: Scan = { version: 1, takenAt: new Date(2026, 0, 2, 0, 30).getTime(), root: '/h', free: 1, total: 2, folders: {}, skipped: [], complete: true };
-  await Promise.all(Array.from({ length: 8 }, () => saveScan(dir, scan)));
+  // Windows may refuse to replace a file another run is replacing; the report then says so.
+  const results = await Promise.allSettled(Array.from({ length: 8 }, () => saveScan(dir, scan)));
+  if (!onWindows) assert.ok(results.every(result => result.status === 'fulfilled'));
   assert.deepEqual(await readdir(dir), ['2026-01-02.json']);
 });
 
