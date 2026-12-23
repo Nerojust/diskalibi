@@ -27,7 +27,8 @@
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "test": "node --test \"test/*.test.ts\"",
-    "prepack": "npm run build"
+    "prepack": "npm run build",
+    "prepublishOnly": "npm run typecheck && npm test"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
@@ -36,5 +37,18 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Nerojust/diskalibi.git"
+  },
+  "keywords": [
+    "disk-space",
+    "disk-cleanup",
+    "macos",
+    "cli",
+    "cache",
+    "node-modules",
+    "developer-tools"
+  ],
+  "homepage": "https://github.com/Nerojust/diskalibi#readme",
+  "bugs": {
+    "url": "https://github.com/Nerojust/diskalibi/issues"
   }
 }

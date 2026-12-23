@@ -5,21 +5,20 @@
 
 diskalibi questions the files on your Mac, shows you the likely culprits, and deletes only the ones you pick. Then it gives you a receipt, because "trust me, I freed 10 GB" isn't evidence.
 
-![The checklist: things that can be rebuilt, things that need your decision, and a choice between deleting and the Trash](docs/images/checklist.png)
+![The checklist: things that can be rebuilt, things that need your decision, and a choice between deleting and the Trash](https://raw.githubusercontent.com/Nerojust/diskalibi/main/docs/images/checklist.png)
 <sub>Example data. Your own mess may vary.</sub>
 
 ## Get it
-You need macOS 15 or newer and Node 22.18 or newer. It's not on npm yet, so:
+You need macOS 15 or newer and Node 22.18 or newer.
 ```
-git clone https://github.com/Nerojust/diskalibi.git
-cd diskalibi
-npm ci && npm run build && npm link
+npm install -g diskalibi
 ```
+Just want a quick look? `npx diskalibi` runs it without installing.
 
 ## Use it
 **1. `diskalibi`: who ate my disk?** Shows what grew and what's biggest. It deletes nothing.
 
-![What grew since the last scan, and the biggest folders](docs/images/overview.png)
+![What grew since the last scan, and the biggest folders](https://raw.githubusercontent.com/Nerojust/diskalibi/main/docs/images/overview.png)
 
 **2. `diskalibi clean`: the line-up.** Pick the guilty ones, then confirm.
 
@@ -34,7 +33,7 @@ npm ci && npm run build && npm link
 
 **3. `diskalibi receipt`: the proof.** Shows what the last cleanup really freed.
 
-![The final question, then a receipt](docs/images/receipt.png)
+![The final question, then a receipt](https://raw.githubusercontent.com/Nerojust/diskalibi/main/docs/images/receipt.png)
 
 ## The usual suspects
 - **Can be rebuilt:** `node_modules` (of course), other build folders, and caches from Gradle, npm, Yarn, CocoaPods, Homebrew, Xcode and Chrome.
@@ -57,6 +56,7 @@ It tries very hard not to.
 - **iCloud:** if it syncs your Desktop and Documents, removing something there removes it from your other devices too.
 - **The first run is a guess.** It has no history yet, so it estimates growth from file dates.
 - **Caches you moved somewhere unusual** won't be found.
+- **`npx` uses npm's cache**, so that cache is skipped when you run it that way. Install it to clean that one too.
 
 Keep backups. That's good advice even without diskalibi.
 
