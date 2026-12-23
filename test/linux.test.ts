@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { chmod, mkdir, symlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { access, chmod, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { basename, join } from 'node:path';
 import { test } from 'node:test';
+import { main, type Io } from '../src/cli.ts';
 import { check } from '../src/guard.ts';
-import { networkHome, parseMountInfo, parseUserDirs, procProcesses, userFolders, xdg } from '../src/linux.ts';
+import { cacheFolder, networkHome, parseMountInfo, parseUserDirs, procProcesses, receiptNotes, userFolders, xdg } from '../src/linux.ts';
 import { linux, type Platform } from '../src/platform.ts';
-import { containerProblem, projectProblem } from '../src/processes.ts';
+import { plan } from '../src/plan.ts';
+import { containerProblem, findRunning, projectProblem } from '../src/processes.ts';
 import { scan } from '../src/scan.ts';
 import { sweep } from '../src/sweep.ts';
+import { painter, press, renderPicker, type Picker } from '../src/ui.ts';
 import { MB, NOW, onLinux, put, tempHome } from './helpers.ts';
 
 /** Linux rules without the checks that need a real Linux. */
@@ -179,4 +183,105 @@ test('real Linux: the total matches du', onLinux, async t => {
   for (let i = 0; i < 30; i++) await put(join(home, `d${i % 5}/f${i}`), MB / 4);
   const du = Number(execFileSync('du', ['-s', '--block-size=1', home]).toString().split('\t')[0]);
   assert.ok(Math.abs((await scan({ home, platform: LINUX })).folders[home]!.bytes - du) < du / 100);
+});
+
+const rule = (id: string) => linux.rules.find(candidate => candidate.id === id)!;
+
+test('each cache is left alone while its program runs, as Linux names it', () => {
+  const lines: Record<string, string[]> = {
+    gradle: ['/usr/lib/jvm/java-21/bin/java -cp /home/a/.gradle/lib/x.jar org.gradle.launcher.daemon.bootstrap.GradleDaemon 8.9', '/opt/android-studio/bin/studio', '/opt/android-studio/jbr/bin/java -Xmx2g com.intellij.idea.Main', '/bin/sh ./gradle build'],
+    npm: ['npm install', 'node /usr/bin/npx x'], yarn: ['node /usr/share/yarn/bin/yarn.js install', 'node /usr/bin/yarn add x'],
+    homebrew: ['/bin/bash -p /home/linuxbrew/.linuxbrew/bin/brew install x'], chrome: ['/opt/google/chrome/chrome --type=renderer', '/usr/bin/google-chrome about:blank'],
+  };
+  assert.deepEqual(linux.rules.map(({ id }) => id).sort(), Object.keys(lines).sort());
+  for (const [id, commands] of Object.entries(lines)) for (const command of commands) assert.ok(findRunning(rule(id).processes, [command]), command);
+  assert.equal(findRunning(rule('yarn').processes, ['cat /home/a/.cache/yarnish']), undefined);
+});
+
+const quiet = { now: NOW, running: async () => [], hasTool: async () => true, viaNpx: false, mounts: async () => [] };
+const free = { ...LINUX, lockProblem: async () => undefined };
+
+test('finds Linux caches, and leaves real data among them alone', async t => {
+  const home = await tempHome(t);
+  for (const path of ['.cache/yarn/v6/a', '.cache/google-chrome/Default/a', '.cache/Homebrew/downloads/a', '.gradle/caches/8/a', '.npm/_cacache/a']) await put(join(home, path), 2 * MB);
+  for (const name of ['some-app', 'JetBrains', 'Google', 'huggingface', 'torch', 'pypoetry', 'rclone', 'lm-studio']) await put(join(home, '.cache', name, 'a'), 2 * MB);
+  const { items } = await plan({ home, platform: free, limits: { cache: MB }, ...quiet });
+  assert.deepEqual(items.filter(item => !item.review).map(item => item.ruleId).sort(), ['chrome', 'gradle', 'homebrew', 'npm', 'yarn']);
+  assert.deepEqual(items.filter(item => item.review).map(item => item.path), [join(home, '.cache/some-app')]);
+  assert.deepEqual(items.find(item => item.ruleId === 'yarn')!.action, { type: 'command', argv: ['yarn', 'cache', 'clean', '--cache-folder', join(home, '.cache/yarn')] });
+});
+
+test('follows a moved cache folder only inside home', async t => {
+  assert.equal(cacheFolder('/h', {}), '/h/.cache');
+  assert.equal(cacheFolder('/h', { XDG_CACHE_HOME: '/h/c' }), '/h/c');
+  for (const value of ['c', '/other', '/h']) assert.equal(cacheFolder('/h', { XDG_CACHE_HOME: value }), undefined, value);
+  const home = await tempHome(t);
+  await put(join(home, '.cache/yarn/a'), 2 * MB);
+  assert.deepEqual((await plan({ home, platform: { ...free, caches: () => undefined }, ...quiet })).items, []);
+});
+
+test('old packages need a decision, and AppImage programs are never offered', async t => {
+  const home = await tempHome(t);
+  for (const name of ['a.deb', 'b.rpm', 'c.iso', 'd.AppImage']) await put(join(home, 'stuff', name), 2 * MB);
+  const { items } = await plan({ home, platform: free, limits: { installer: MB, large: MB }, ...quiet });
+  assert.deepEqual(items.map(item => [basename(item.path), item.ruleId, item.review]).sort(), [['a.deb', 'installers', true], ['b.rpm', 'installers', true], ['c.iso', 'installers', true]]);
+});
+
+async function say(home: string, argv: string[], io: Partial<Io> = {}, platform: Platform = free) {
+  const lines: string[] = [];
+  const code = await main(argv, { home, platform, out: line => lines.push(line), overrides: { plan: quiet, execute: { settleMs: 0, tools: { running: async () => [], mounts: async () => [], free: async () => 0 } } }, ...io });
+  return { code, text: lines.join('\n') };
+}
+
+test('says nothing about Macs on Linux', async t => {
+  const home = await tempHome(t);
+  await put(join(home, 'app/node_modules/x/a'), 2 * MB);
+  await put(join(home, 'app/package.json'), 10);
+  await put(join(home, 'app/yarn.lock'), 10);
+  await put(join(home, 'closed/a'), 10);
+  await chmod(join(home, 'closed'), 0);
+  const questions: string[] = [];
+  const ask = async (question: string) => { questions.push(question); return 'y'; };
+  const pick: Io['pick'] = async items => { for (const item of items) item.selected = true; return { trash: false }; };
+  const texts = [await say(home, []), await say(home, ['--help']), await say(home, ['clean', '--all']), await say(home, ['clean'], { ask, pick }), await say(home, ['receipt'])].map(result => result.text);
+  await chmod(join(home, 'closed'), 0o755);
+  assert.match(texts[2]!, /closed/);
+  assert.match(questions[0]!, /Pictures, Videos, Public and Templates/);
+  assert.doesNotMatch([...texts, ...questions].join('\n'), /\bMac\b|macOS|iCloud|System Settings|Full Disk|Movies|xcode|app-leftovers/);
+  const wrong = await say(home, ['clean', '--rule', 'xcode-derived']);
+  assert.equal(wrong.code, 2);
+  assert.match(wrong.text, /xcode-derived is not for this system/);
+});
+
+test('without a Trash, only deleting is offered, and --trash stops', async t => {
+  const home = await tempHome(t);
+  const path = await put(join(home, '.cache/yarn/a'), 2 * MB);
+  const none: Platform = { ...free, hasTrash: async () => false };
+  const { code, text } = await say(home, ['clean', '--trash', '--yes', '--rule', 'yarn'], {}, none);
+  assert.equal(code, 2);
+  assert.match(text, /no Trash/);
+  await access(path);
+  const state: Picker = { items: [], cursor: 0, top: 0, trash: false, noTrash: true };
+  press(state, 't');
+  assert.equal(state.trash, false);
+  assert.doesNotMatch(renderPicker(state, { home, rows: 24, columns: 80, paint: painter(false) }).join('\n'), /Trash|to switch/);
+});
+
+test('explains why less space came back, and that Windows keeps it', async () => {
+  const mounts = [{ path: '/', type: 'btrfs' }];
+  assert.deepEqual(receiptNotes('/home/a', [{ path: '/', type: 'ext4' }], 'Linux version 6.8'), { gap: ['a program still has a removed file open'], always: [] });
+  assert.match(receiptNotes('/home/a', mounts, '').gap.join(), /Btrfs snapshots/);
+  assert.match(receiptNotes('/home/a', mounts, 'Linux version 6.6-microsoft-standard-WSL2').always.join(), /Windows/);
+});
+
+test('real Linux: the Trash takes a folder and can give it back', onLinux, async t => {
+  if (!await linux.hasTrash!()) return t.skip('no gio here');
+  const path = join(homedir(), `diskalibi-test-${process.pid} -odd name`);
+  await put(join(path, 'a'), 10);
+  await linux.trash!(path);
+  await assert.rejects(access(path));
+  const line = execFileSync('gio', ['trash', '--list']).toString().split('\n').find(entry => entry.includes(`diskalibi-test-${process.pid}`))!;
+  execFileSync('gio', ['trash', '--restore', line.split('\t')[0]!]);
+  await access(join(path, 'a'));
+  await rm(path, { recursive: true });
 });

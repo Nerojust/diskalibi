@@ -108,8 +108,11 @@ export async function plan(options: PlanOptions): Promise<Plan> {
     items.push({ ruleId, name, path, within, bytes, why, cost, action, identity: verdict.identity, newest, processes, selected: false, review, project, projectNewest });
   }
 
+  const caches = platform.caches(home);
+  const place = (path: string): string | undefined => (path.startsWith('<caches>/') ? caches && join(caches, path.slice(9)) : join(home, path));
   for (const rule of rules) {
-    const location = join(home, rule.path);
+    const location = place(rule.path);
+    if (!location) continue;
     const info = await lstat(location).catch(() => undefined);
     if (!info?.isDirectory()) continue;
     if (rule.id === 'npm' && viaNpx) {
@@ -126,7 +129,7 @@ export async function plan(options: PlanOptions): Promise<Plan> {
       skip(rule.name, `${rule.action.argv[0]} is not installed`);
       continue;
     }
-    const command = rule.action.type === 'command' ? rule.action.argv.map(part => part.replace('<home>', home)) : undefined;
+    const command = rule.action.type === 'command' ? rule.action.argv.map(part => part.replace('<home>', home).replace('<caches>', caches ?? '')) : undefined;
     const paths = rule.items === 'whole' ? [location] : await folders(location, rule.items === 'files');
     for (const path of paths) {
       await add({
@@ -145,12 +148,14 @@ export async function plan(options: PlanOptions): Promise<Plan> {
     }).catch(() => {});
   }
 
-  const caches = platform.caches(home);
-  for (const path of await folders(caches)) {
-    const claimed = rules.some(rule => inside(join(home, rule.path), path) || inside(path, join(home, rule.path)));
+  for (const path of caches ? await folders(caches) : []) {
+    const claimed = rules.some(rule => {
+      const at = place(rule.path);
+      return at && (inside(at, path) || inside(path, at));
+    });
     if (claimed || leftovers.has(path) || basename(path).startsWith('com.apple.') || platform.realData.has(basename(path))) continue;
     await add({
-      ruleId: 'app-caches', name: `App cache: ${basename(path)}`, path, within: caches, smallest: limits.cache, review: true,
+      ruleId: 'app-caches', name: `App cache: ${basename(path)}`, path, within: dirname(path), smallest: limits.cache, review: true,
       why: 'Apps usually recreate what they store here', cost: 'The app may be slower at first; some apps keep real data here, so check you know this one',
     }).catch(() => {});
   }

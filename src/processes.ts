@@ -149,5 +149,6 @@ export function findRunning(names: string[], commands: string[]): string | undef
     const pattern = new RegExp(`(^|[/ ])${candidate.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[/ ]|\\.app/)`, 'i');
     return commands.some(command => !/^(cwd|box):/.test(command) && pattern.test(command));
   });
+  if (name === 'com.intellij.idea.Main') return 'Android Studio or IntelliJ';
   return name?.replace(/^org\..*\.|\.(sh|rb)$/g, '');
 }

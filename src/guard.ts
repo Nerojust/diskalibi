@@ -41,7 +41,7 @@ async function isSynced(real: string, home: string): Promise<boolean> {
 const LIBRARY = /\.(photoslibrary|photolibrary|aplibrary|musiclibrary|tvlibrary|imovielibrary|fcpbundle|logicx|band|sparsebundle|sparseimage|lrdata|cocatalog|scriv|screenflow|dtbase2|pvm|vmwarevm|utm|vdi|vmdk|vhdx?|qcow2|hdd)$/i;
 
 /** Folders that Finder shows as one document or app. Removing a piece breaks the whole. */
-const PACKAGE = /\.(app|xcarchive|bundle|framework|rtfd|pages|numbers|key)$/i;
+const PACKAGE = /\.(app|appimage|xcarchive|bundle|framework|rtfd|pages|numbers|key)$/i;
 export const isPackage = (name: string): boolean => PACKAGE.test(name) || LIBRARY.test(name);
 
 export function parseMounts(text: string): string[] {

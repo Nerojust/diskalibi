@@ -3,17 +3,19 @@
 
 **Your disk is full. Everyone claims they didn't do it.**
 
-diskalibi questions the files on your Mac, shows you the likely culprits, and deletes only the ones you pick. Then it gives you a receipt, because "trust me, I freed 10 GB" isn't evidence.
+diskalibi questions the files on your Mac or Linux computer, shows you the likely culprits, and deletes only the ones you pick. Then it gives you a receipt, because "trust me, I freed 10 GB" isn't evidence.
 
 ![The checklist: things that can be rebuilt, things that need your decision, and a choice between deleting and the Trash](https://raw.githubusercontent.com/Nerojust/diskalibi/main/docs/images/checklist.png)
 <sub>Example data. Your own mess may vary.</sub>
 
 ## Get it
-You need macOS 15 or newer and Node 22.18 or newer.
+You need macOS 15 or newer, or Linux, and Node 22.18 or newer. Many Linux systems come with an older Node: check with `node --version`, and get a newer one from [nodejs.org](https://nodejs.org) or a tool such as nvm.
 ```
 npm install -g diskalibi
 ```
 Just want a quick look? `npx diskalibi` runs it without installing.
+
+Don't use `sudo` to run it. It refuses, because as administrator it could reach files that aren't yours.
 
 ## Use it
 **1. `diskalibi`: who ate my disk?** Shows what grew and what's biggest. It deletes nothing.
@@ -49,7 +51,7 @@ It tries very hard not to.
 - **Build folders get searched first.** If git tracks something inside, or doesn't ignore it, the folder is left alone. Gradle, Rust, Next.js and Dart folders are also checked for common kinds of key, database, document and finished app. If one turns up, you're asked to decide.
 - **`node_modules` and `Pods` get a lighter check:** only for such files lying outside a package. Xcode build data is checked only for finished apps. The check goes by file name, so it can miss things. Don't store anything precious in a build folder.
 - **Photos, Mail, Messages, passwords and the cloud folders it recognises** (Dropbox, OneDrive, Google Drive and others) are off limits.
-- **It asks before searching** Desktop, Documents, Downloads, Movies and Music. It never asks for your password.
+- **It asks before searching** your personal folders, such as Documents and Downloads, whatever language they're in. It never asks for your password.
 - **It sends nothing from your computer.** What happens on your disk stays on your disk.
 
 ## The small print, in normal-sized print
@@ -58,6 +60,12 @@ It tries very hard not to.
 - **iCloud:** if it syncs your Desktop and Documents, removing something there removes it from your other devices too.
 - **Containers in other tools**, such as Lima on its own, aren't seen. Neither are folders attached through a named Docker volume.
 - **Projects that share files**, as pnpm can do, affect each other: cleaning one can make another look recently used for 14 days.
+- **On Linux:**
+  - Leftovers from removed apps aren't searched for, and data from Flatpak and Snap apps is off limits.
+  - The Trash needs the `gio` command, which most desktops have. Without it, only permanent deletion is offered.
+  - If your home folder is on a network disk, you get the report but no cleaning.
+  - Files an administrator locked with `chattr +i` aren't noticed. Removing a folder that holds one could stop halfway, and the receipt would say so.
+  - On Windows (WSL), Linux gets the space back, but Windows doesn't get it automatically.
 - **The first run is a guess.** It has no history yet, so it estimates growth from file dates.
 - **Caches you moved somewhere unusual** won't be found.
 - **`npx` uses npm's cache**, so that cache is skipped when you run it that way. Install it to clean that one too.

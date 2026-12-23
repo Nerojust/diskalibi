@@ -1,7 +1,7 @@
 {
   "name": "diskalibi",
   "version": "0.1.2",
-  "description": "Explains what filled your Mac's disk, removes what is safe, and proves what was freed.",
+  "description": "Explains what filled your disk, removes what is safe, and proves what was freed.",
   "license": "Apache-2.0",
   "author": "Nerojust",
   "type": "module",
@@ -42,6 +42,7 @@
     "disk-space",
     "disk-cleanup",
     "macos",
+    "linux",
     "cli",
     "cache",
     "node-modules",

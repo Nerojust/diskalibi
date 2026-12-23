@@ -11,6 +11,13 @@ export function xdg(name: string, home: string, usual: string, env: Env = proces
   return path && isAbsolute(path) && normalize(path) !== home && inside(normalize(path), home) ? normalize(path) : join(home, usual);
 }
 
+/** Where apps keep caches. Undefined when moved somewhere we do not clean. */
+export function cacheFolder(home: string, env: Env = process.env): string | undefined {
+  if (!env.XDG_CACHE_HOME) return join(home, '.cache');
+  const path = xdg('XDG_CACHE_HOME', home, '', env);
+  return path === join(home, '') ? undefined : path;
+}
+
 /** Personal folders as the desktop names them, such as Documentos. Undefined when any line is not understood. */
 export function parseUserDirs(text: string, home: string): string[] | undefined {
   const paths: string[] = [];
@@ -61,14 +68,29 @@ export const readMounts = async (): Promise<Mount[]> => parseMountInfo(await rea
 
 const NETWORK = /^(nfs\d?|cifs|smb\d?|smbfs|9p|ceph|afs|lustre|glusterfs|gfs2|ocfs2|beegfs|virtiofs|vboxsf|vmhgfs|prl_fs|fuse(\..*)?)$/;
 
-/** Other computers may use a network home, and we cannot see what runs there. */
-export function networkHome(home: string, mounts: Mount[]): string | undefined {
+function holderOf(home: string, mounts: Mount[]): Mount | undefined {
   let holder: Mount | undefined;
   for (const mount of mounts) {
     // A later mount covers an earlier one at the same place.
     if ((mount.path === '/' || home === mount.path || inside(home, mount.path)) && mount.path.length >= (holder?.path.length ?? 0)) holder = mount;
   }
+  return holder;
+}
+
+/** Other computers may use a network home, and we cannot see what runs there. */
+export function networkHome(home: string, mounts: Mount[]): string | undefined {
+  const holder = holderOf(home, mounts);
   return holder && NETWORK.test(holder.type) ? `your home folder is on a network or shared disk (${holder.type}), where other computers may be using it` : undefined;
+}
+
+/** What to say when less space came back than expected, and what to say every time. */
+export function receiptNotes(home: string, mounts: Mount[], version: string): { gap: string[]; always: string[] } {
+  const type = holderOf(home, mounts)?.type;
+  const name = type === 'btrfs' ? 'Btrfs' : type === 'zfs' ? 'ZFS' : undefined;
+  return {
+    gap: ['a program still has a removed file open', ...(name ? [`${name} snapshots may still hold the deleted files`] : [])],
+    always: /microsoft/i.test(version) ? ['Linux has the space back, but Windows does not get it back automatically'] : [],
+  };
 }
 
 /** What systemProcesses does on a Mac, read from /proc instead. */

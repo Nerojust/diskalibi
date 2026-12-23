@@ -3,8 +3,15 @@ import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { createInterface } from 'node:readline/promises';
 import { promisify } from 'node:util';
-import { main } from './cli.ts';
+import { main, nodeProblem } from './cli.ts';
 import { pick } from './picker.ts';
+import { plainText, utf8 } from './ui.ts';
+
+const old = nodeProblem(process.versions.node);
+if (old) {
+  console.error(old);
+  process.exit(2);
+}
 
 // If the window closes during a cleanup, there is nobody to tell, but the receipt must still be saved.
 for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {});
@@ -43,11 +50,12 @@ async function ask(question: string): Promise<string> {
   }
 }
 
+const plain = process.platform === 'linux' && !utf8(process.env);
 const color = process.stdout.isTTY && !process.env.NO_COLOR;
 
 process.exitCode = await main(process.argv.slice(2), {
   home: homedir(),
-  out: line => console.log(line),
+  out: line => console.log(plain ? plainText(line) : line),
   ask: interactive ? ask : undefined,
   progress: process.stderr.isTTY ? text => process.stderr.write(`\r\x1b[K${text}`) : undefined,
   openSettings: async () => {
@@ -55,7 +63,7 @@ process.exitCode = await main(process.argv.slice(2), {
   },
   signal: stop.signal,
   color,
-  pick: interactive ? (items, trash) => pick(items, { home: homedir(), color, trash, signal: stop.signal, stop: () => stop.abort() }) : undefined,
+  pick: interactive ? (items, trash, noTrash) => pick(items, { home: homedir(), color, plain, trash, noTrash, signal: stop.signal, stop: () => stop.abort() }) : undefined,
 }).catch((error: Error) => {
   console.error(`diskalibi stopped: ${error.message.split('\n')[0]}`);
   return 1;

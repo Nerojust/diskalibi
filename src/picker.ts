@@ -1,6 +1,6 @@
 import { emitKeypressEvents, type Key } from 'node:readline';
 import type { Item } from './types.ts';
-import { painter, press, renderPicker, tooSmall, type Picker } from './ui.ts';
+import { painter, plainText, press, renderPicker, tooSmall, type Picker } from './ui.ts';
 
 // Own screen, no cursor, no line wrap, and pasted text marked as such.
 const OPEN = '\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?2004h';
@@ -9,13 +9,14 @@ const CLOSE = '\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[?1049l';
 const IGNORE_MS = 300;
 
 /** Full-screen checklist. Resolves with the choice, or undefined when the person leaves. */
-export function pick(items: Item[], options: { home: string; color: boolean; trash: boolean; signal: AbortSignal; stop: () => void }): Promise<{ trash: boolean } | undefined> {
+export function pick(items: Item[], options: { home: string; color: boolean; trash: boolean; noTrash?: boolean; plain?: boolean; signal: AbortSignal; stop: () => void }): Promise<{ trash: boolean } | undefined> {
   const { stdin, stdout } = process;
-  const state: Picker = { items, cursor: 0, top: 0, trash: options.trash };
+  const state: Picker = { items, cursor: 0, top: 0, trash: options.trash, noTrash: options.noTrash };
   const paint = painter(options.color);
   const draw = () => {
     const lines = renderPicker(state, { home: options.home, rows: stdout.rows || 24, columns: stdout.columns || 80, paint });
-    stdout.write(`\x1b[H${lines.map(line => `${line}\x1b[K`).join('\n')}\x1b[J`);
+    const text = lines.map(line => `${line}\x1b[K`).join('\n');
+    stdout.write(`\x1b[H${options.plain ? plainText(text) : text}\x1b[J`);
   };
   return new Promise((resolve, reject) => {
     const shown = Date.now();

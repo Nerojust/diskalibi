@@ -33,7 +33,7 @@ export type ExecuteOptions = {
 };
 
 const systemTools = (home: string, platform: Platform): Tools => ({
-  trash: platform.trash ?? (async () => { throw new Error('this computer has no Trash'); }),
+  trash: platform.trash,
   run: async ([command, ...args]) => { await run(command!, args, { cwd: home, env: { ...process.env, HOME: home }, maxBuffer: 64_000_000 }); },
   free: async () => { const space = await statfs(home); return space.bavail * space.bsize; },
   running: platform.running,
@@ -80,11 +80,13 @@ export async function execute(items: Item[], options: ExecuteOptions): Promise<R
   const freed = expected ? await settledFree(tools.free, before + expected * 0.95, settleMs, signal) - before : 0;
   progress?.('');
 
-  const notes: string[] = [];
+  const extra = await platform.notes?.(home).catch(() => undefined);
+  const notes: string[] = [...(extra?.always ?? [])];
   if (Math.abs(freed - expected) > Math.max(NOISE, expected * 0.05)) {
     const snapshots = await tools.snapshots().catch(() => 0);
     notes.push('Possible reasons for the gap: other apps wrote or removed files; copies shared their storage'
-      + (snapshots ? `; ${snapshots} snapshots may still hold the deleted files` : ''));
+      + (snapshots ? `; ${snapshots} snapshots may still hold the deleted files` : '')
+      + (extra?.gap ?? []).map(reason => `; ${reason}`).join(''));
   }
   const receipt: Receipt = { at: Date.now(), expected, freed, inTrash: sum(true), outcomes, notes };
   const file = join(data, 'receipt.json');

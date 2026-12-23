@@ -20,6 +20,12 @@ export function bar(share: number, width: number): string {
   return '█'.repeat(full) + '░'.repeat(width - full);
 }
 
+/** Whether the terminal can show more than plain characters, by the settings Linux uses. */
+export const utf8 = (env: Record<string, string | undefined>): boolean => /utf-?8/i.test(env.LC_ALL || env.LC_CTYPE || env.LANG || '');
+const PLAIN: Record<string, string> = { '█': '#', '░': '-', '●': '*', '○': 'o', '›': '>', '─': '-', '…': '.', '↑': '^', '↓': 'v' };
+/** Swaps what we draw for plain characters. File names stay as they are. */
+export const plainText = (text: string): string => text.replace(/[█░●○›─…↑↓]/g, letter => PLAIN[letter]!);
+
 /** Columns a text takes up in the terminal: Chinese, Japanese, Korean and emoji take two. */
 export const width = (text: string): number => {
   let columns = 0;
@@ -45,7 +51,7 @@ function fit(text: string, most: number, keep: 'start' | 'end' = 'start'): strin
   return keep === 'start' ? `${letters.join('')}…` : `…${letters.join('')}`;
 }
 
-export type Picker = { items: Item[]; cursor: number; top: number; trash: boolean };
+export type Picker = { items: Item[]; cursor: number; top: number; trash: boolean; noTrash?: boolean };
 export type View = { home: string; rows: number; columns: number; paint: Paint };
 
 /** Applies one key. Returns a value only when the person is finished. */
@@ -71,7 +77,7 @@ export function press(state: Picker, key: string): 'continue' | 'cancel' | undef
       else for (const item of safe) item.selected = true;
       return undefined;
     }
-    case 't': state.trash = !state.trash; return undefined;
+    case 't': state.trash = !state.trash && !state.noTrash; return undefined;
     case 'return': case 'enter': return items.some(item => item.selected) ? 'continue' : undefined;
     case 'q': case 'escape': case 'ctrl-c': return 'cancel';
     default: return undefined;
@@ -117,7 +123,7 @@ export function renderPicker(state: Picker, view: View): string[] {
     `  ${(current?.review ? paint.yellow : paint.dim)(fit(current ? `${current.cost}.` : '', columns - 2))}`,
     rule,
     `  ${chosen.length ? paint.bold(fit(`${count(chosen)} selected, ${size(total(chosen))}`, columns - 2)) : paint.dim(fit('Nothing selected yet', columns - 2))}`,
-    `  ${option(!trash, columns < 60 ? 'Delete' : 'Delete permanently', paint.red)}   ${option(trash, columns < 60 ? 'Trash' : 'Move to Trash', paint.green)}   ${paint.dim('t to switch')}`,
+    state.noTrash ? `  ${option(true, columns < 60 ? 'Delete' : 'Delete permanently', paint.red)}` : `  ${option(!trash, columns < 60 ? 'Delete' : 'Delete permanently', paint.red)}   ${option(trash, columns < 60 ? 'Trash' : 'Move to Trash', paint.green)}   ${paint.dim('t to switch')}`,
     `  ${paint.dim(fit('↑↓ move   space select   a all   enter continue   q quit', columns - 2))}`,
   ];
   const header = rows >= 20 ? [`${paint.bold('diskalibi')}  ${paint.dim('by Nerojust')}`, ''] : [];

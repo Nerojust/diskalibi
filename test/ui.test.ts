@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { stripVTControlCharacters as plain } from 'node:util';
 import type { Item } from '../src/types.ts';
-import { bar, painter, press, renderPicker, tooSmall, width, type Picker } from '../src/ui.ts';
+import { bar, painter, press, renderPicker, tooSmall, width, type Picker, plainText, utf8 } from '../src/ui.ts';
 
 const MB = 1_000_000;
 const item = (name: string, review = false, bytes = MB): Item => ({
@@ -122,4 +122,12 @@ test('a window too small to show the choice says so', () => {
 test('the warning has its own line, so a long reason cannot push it out of view', () => {
   const one = { ...item('a', true), why: 'Long reason '.repeat(10), cost: 'Contains finished files (App.dmg)' };
   assert.ok(renderPicker(start([one]), { ...view, columns: 50 }).some(line => line.includes('Contains finished files (App.dmg)')));
+});
+
+test('draws only plain characters where the terminal cannot show others', () => {
+  const screen = renderPicker(start(many()), view).join('\n');
+  assert.doesNotMatch(plainText(screen), /[^\x00-\x7f]/);
+  assert.equal(plainText(screen).length, screen.length);
+  assert.equal(plainText('~/Müsik'), '~/Müsik');
+  assert.deepEqual([utf8({ LANG: 'en_US.UTF-8' }), utf8({ LC_ALL: 'C', LANG: 'en_US.UTF-8' }), utf8({ LC_CTYPE: 'C.utf8' }), utf8({})], [true, false, true, false]);
 });

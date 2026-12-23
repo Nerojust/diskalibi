@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { access, chmod, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { show, why, type Io } from '../src/cli.ts';
+import { nodeProblem, show, why, type Io } from '../src/cli.ts';
 import { loadScans } from '../src/history.ts';
 import { mac } from '../src/platform.ts';
 import { scan } from '../src/scan.ts';
@@ -294,4 +294,10 @@ test('cleaning stops when the home folder is on the network', async t => {
   const { code, text } = await run(home, ['clean'], { platform: { ...mac, homeProblem: async () => 'your home folder is on a network disk' } });
   assert.equal(code, 2);
   assert.match(text, /network disk/);
+});
+
+test('says which Node is needed', () => {
+  assert.match(nodeProblem('18.20.0')!, /22\.18/);
+  assert.match(nodeProblem('22.17.1')!, /22\.18/);
+  for (const version of ['22.18.0', '24.0.0']) assert.equal(nodeProblem(version), undefined);
 });

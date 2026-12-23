@@ -5,7 +5,7 @@ import { execute, lastReceipt, type ExecuteOptions } from './execute.ts';
 import { compare, estimateGrowth, inside, loadScans, pickBaseline, saveScan } from './history.ts';
 import { plan, type PlanOptions } from './plan.ts';
 import { KINDS } from './projects.ts';
-import { thisPlatform, type Platform } from './platform.ts';
+import { mac, thisPlatform, type Platform } from './platform.ts';
 import { scan } from './scan.ts';
 import type { Growth, Item, Plan, Receipt } from './types.ts';
 import { bar, clear, count, painter, size, total } from './ui.ts';
@@ -17,7 +17,7 @@ export type Io = {
   /** Missing when nobody is at the keyboard. */
   ask?: (question: string) => Promise<string>;
   /** Full-screen checklist. Sets `selected` and says where items go; undefined means the person left. */
-  pick?: (items: Item[], trash: boolean) => Promise<{ trash: boolean } | undefined>;
+  pick?: (items: Item[], trash: boolean, noTrash: boolean) => Promise<{ trash: boolean } | undefined>;
   progress?: (text: string) => void;
   signal?: AbortSignal;
   color?: boolean;
@@ -40,7 +40,13 @@ const HELP = `  diskalibi            Show what grew and what is biggest
 
 Rules: `;
 
-const reviewOnly = ({ rules }: Platform): string[] => ['app-caches', 'app-leftovers', 'installers', 'large-files', ...rules.filter(rule => rule.review).map(rule => rule.id)];
+/** Said before anything else, because older versions fail in confusing ways. */
+export function nodeProblem(version: string): string | undefined {
+  const [major = 0, minor = 0] = version.split('.').map(Number);
+  return major > 22 || (major === 22 && minor >= 18) ? undefined : `diskalibi needs Node 22.18 or newer, and this is ${version}. Get a newer one from https://nodejs.org`;
+}
+
+const reviewOnly = ({ rules, hasLeftovers }: Platform): string[] => ['app-caches', ...(hasLeftovers ? ['app-leftovers'] : []), 'installers', 'large-files', ...rules.filter(rule => rule.review).map(rule => rule.id)];
 const ruleIds = (platform: Platform): string[] => [...new Set([...platform.rules, ...KINDS].map(rule => rule.id).concat(reviewOnly(platform)))];
 
 const DAY = 86_400_000;
@@ -107,14 +113,15 @@ export async function main(argv: string[], given: Io): Promise<number> {
   return why(values.all ?? false, io);
 }
 
-const PERSONAL = 'Desktop, Documents, Downloads, Movies and Music';
+const list = (names: string[]): string => `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 const isYes = (answer: string): boolean => /^y(es)?$/i.test(answer.trim());
 
 async function clean({ all, yes, trash, only }: { all: boolean; yes: boolean; trash: boolean; only: string[] }, io: Io): Promise<number> {
   const { platform = thisPlatform() } = io;
   const unknown = only.find(id => !ruleIds(platform).includes(id));
   if (unknown !== undefined) {
-    io.out(`Unknown rule: ${unknown}\nRules: ${ruleIds(platform).join(', ')}`);
+    const elsewhere = platform.id !== 'mac' && ruleIds(mac).includes(unknown);
+    io.out(`${elsewhere ? `${unknown} is not for this system` : `Unknown rule: ${unknown}`}\nRules: ${ruleIds(platform).join(', ')}`);
     return 2;
   }
   if (yes && !only.length) {
@@ -133,8 +140,16 @@ async function clean({ all, yes, trash, only }: { all: boolean; yes: boolean; tr
     return 2;
   }
 
+  const noTrash = platform.hasTrash ? !await platform.hasTrash() : false;
+  if (trash && noTrash) {
+    io.out('This computer has no Trash that diskalibi can use, so nothing was removed. Without --trash, items are deleted permanently.');
+    return 2;
+  }
+
+  const isMac = platform.id === 'mac';
+  const personal = list(platform.personal);
   if (!all && !yes && io.ask) {
-    all = isYes(await io.ask(`Also search ${PERSONAL}? macOS may ask you to allow it. (y/N) `));
+    all = isYes(await io.ask(`Also search ${personal}? ${isMac ? 'macOS may ask you to allow it. ' : ''}(y/N) `));
   }
   const found = await plan({ home: io.home, platform, all, signal: io.signal, progress: io.progress, ...io.overrides?.plan });
   if (io.signal?.aborted) return stopped(io);
@@ -143,12 +158,12 @@ async function clean({ all, yes, trash, only }: { all: boolean; yes: boolean; tr
   const { ask, pick } = io;
   if (!yes && ask && pick && items.length) printSkipped(found.skipped, 5, io);
   else printPlan(items, found.skipped, io);
-  if (!all) io.out(`\n${PERSONAL} were not searched. Add --all to include them.`);
-  else io.out('\nIf iCloud syncs your Desktop and Documents, removing items there removes them from your other devices too.');
+  if (!all) io.out(`\n${personal} were not searched. Add --all to include them.`);
+  else if (isMac) io.out('\nIf iCloud syncs your Desktop and Documents, removing items there removes them from your other devices too.');
   if (found.blocked.length) {
-    io.out(`\nmacOS did not allow searching: ${found.blocked.slice(0, 5).map(path => show(path, io.home)).join(', ')}${found.blocked.length > 5 ? ` and ${found.blocked.length - 5} more` : ''}`);
-    io.out('To include them, give your terminal app Full Disk Access in System Settings, then reopen it and run this again.');
-    if (!yes && io.ask && io.openSettings && isYes(await io.ask('Open System Settings there now? (y/N) '))) {
+    io.out(`\n${isMac ? 'macOS did not allow searching' : 'You do not have permission to search'}: ${found.blocked.slice(0, 5).map(path => show(path, io.home)).join(', ')}${found.blocked.length > 5 ? ` and ${found.blocked.length - 5} more` : ''}`);
+    if (isMac) io.out('To include them, give your terminal app Full Disk Access in System Settings, then reopen it and run this again.');
+    if (isMac && !yes && io.ask && io.openSettings && isYes(await io.ask('Open System Settings there now? (y/N) '))) {
       await io.openSettings().catch(() => io.out('Could not open it. Go to Privacy & Security, then Full Disk Access.'));
     }
   }
@@ -161,7 +176,7 @@ async function clean({ all, yes, trash, only }: { all: boolean; yes: boolean; tr
       io.out('\nNothing was removed. Run this in a terminal to choose, or use --yes with --rule.');
       return 2;
     }
-    const choice = await pick(items, trash);
+    const choice = await pick(items, trash, noTrash);
     if (io.signal?.aborted) return stopped(io);
     const ticked = items.filter(item => item.selected);
     if (!choice || !ticked.length) {
@@ -286,7 +301,7 @@ export async function why(all: boolean, io: Io, look = scan): Promise<number> {
   const missed = Math.max(0, now.total - now.free - (now.folders[now.root]?.bytes ?? 0));
   const priv = now.skipped.some(skip => skip.reason === 'private');
   io.out(`\nNot examined: ${size(missed)} (system files, folders without permission${priv ? ', private folders: add --all to include them' : ''})`);
-  if (now.skipped.some(skip => skip.reason === 'permission')) io.out('To see more, give your terminal app Full Disk Access in System Settings > Privacy & Security.');
+  if (platform.id === 'mac' && now.skipped.some(skip => skip.reason === 'permission')) io.out('To see more, give your terminal app Full Disk Access in System Settings > Privacy & Security.');
   io.out(`\nSee what you can remove: ${paint.bold('diskalibi clean')}`);
 
   if (!now.complete) return 130;

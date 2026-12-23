@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { lockProblem, parseMounts } from './guard.ts';
-import { networkHome, procProcesses, readMounts, userFolders, xdg } from './linux.ts';
+import { cacheFolder, networkHome, procProcesses, readMounts, receiptNotes, userFolders, xdg } from './linux.ts';
 import { systemProcesses } from './processes.ts';
 import { RULES } from './rules.ts';
 import type { Rule } from './types.ts';
@@ -31,13 +32,17 @@ export type Platform = {
   /** Folders among the app caches that hold real data. */
   realData: Set<string>;
   hasLeftovers: boolean;
-  caches: (home: string) => string;
+  /** Undefined when this user keeps caches somewhere we do not clean. */
+  caches: (home: string) => string | undefined;
   dataDir: (home: string) => string;
   mounts: () => Promise<string[]>;
   running: () => Promise<string[]>;
   lockProblem: (path: string) => Promise<string | undefined>;
-  /** Missing when this computer has no Trash. */
-  trash?: (path: string) => Promise<void>;
+  trash: (path: string) => Promise<void>;
+  /** Whether this computer has a Trash. Left out when it always does. */
+  hasTrash?: () => Promise<boolean>;
+  /** Extra lines for the receipt. */
+  notes?: (home: string) => Promise<{ gap: string[]; always: string[] }>;
   /** How many snapshots may still hold deleted files. */
   snapshots: () => Promise<number>;
 };
@@ -71,6 +76,16 @@ export const mac: Platform = {
   snapshots: async () => (await run('/usr/bin/tmutil', ['listlocalsnapshots', '/System/Volumes/Data'])).stdout.split('\n').filter(line => line.startsWith('com.')).length,
 };
 
+/** The same rule as on a Mac, with what differs on Linux. */
+const adapt = (id: string, changes: Partial<Rule>): Rule => ({ ...RULES.find(rule => rule.id === id)!, ...changes });
+const LINUX_RULES = [
+  adapt('gradle', { processes: ['gradle', 'org.gradle.launcher.daemon.bootstrap.GradleDaemon', 'android-studio', 'studio', 'studio.sh', 'com.intellij.idea.Main'] }),
+  adapt('npm', {}),
+  adapt('yarn', { path: '<caches>/yarn', action: { type: 'command', argv: ['yarn', 'cache', 'clean', '--cache-folder', '<caches>/yarn'] } }),
+  adapt('homebrew', { path: '<caches>/Homebrew/downloads' }),
+  adapt('chrome', { path: '<caches>/google-chrome', processes: ['chrome', 'google-chrome'], source: 'https://chromium.googlesource.com/chromium/src/+/main/docs/user_data_dir.md' }),
+];
+
 const LINUX_PERSONAL = ['Desktop', 'Documents', 'Downloads', 'Music', 'Pictures', 'Videos', 'Public', 'Templates'];
 const LINUX_GUARDED = ['.var/app', 'snap', '.config', '.local/share', '.mozilla', '.thunderbird', '.password-store', '.wine', '.steam'];
 
@@ -83,14 +98,19 @@ export const linux: Platform = {
   never: [...LINUX_GUARDED, ...KEYS],
   unsearched: LINUX_GUARDED,
   installers: new Set(['.deb', '.rpm', '.iso']),
-  rules: [],
-  realData: new Set(['JetBrains', 'pypoetry', 'huggingface', 'torch']),
+  rules: LINUX_RULES,
+  // Edit history, environments, downloaded AI models, and files rclone has not uploaded yet.
+  realData: new Set(['JetBrains', 'Google', 'pypoetry', 'huggingface', 'torch', 'lm-studio', 'gpt4all', 'whisper', 'kagglehub', 'modelscope', 'rclone']),
   hasLeftovers: false,
-  caches: home => join(home, '.cache'),
+  caches: home => cacheFolder(home),
   dataDir: home => join(xdg('XDG_DATA_HOME', home, '.local/share'), 'diskalibi'),
   mounts: async () => (await readMounts()).map(mount => mount.path),
   running: () => procProcesses(),
   lockProblem: path => lockProblem(path, process.getuid!(), []),
+  // A full path always starts with a slash, so it cannot be mistaken for an option.
+  trash: async path => { await run('gio', ['trash', path]); },
+  hasTrash: () => run('gio', ['version']).then(() => true, () => false),
+  notes: async home => receiptNotes(home, await readMounts(), await readFile('/proc/version', 'utf8')),
   snapshots: async () => 0,
 };
 
