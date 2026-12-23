@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { main, show, type Io } from '../src/cli.ts';
 import { loadScans } from '../src/history.ts';
-import { age, MB, put, tempHome } from './helpers.ts';
+import { MB, NOW, put, tempHome } from './helpers.ts';
 
 async function run(home: string, argv: string[], io: Partial<Io> = {}) {
   const lines: string[] = [];
@@ -44,7 +44,7 @@ test('unknown command or flag exits 2 and names it', async t => {
 });
 
 const quiet: Io['overrides'] = {
-  plan: { running: async () => [], hasTool: async () => true, installedIds: async () => [], mounts: async () => [] },
+  plan: { now: NOW, running: async () => [], hasTool: async () => true, installedIds: async () => [], mounts: async () => [] },
   execute: { settleMs: 0, tools: { running: async () => [], mounts: async () => [], snapshots: async () => 0, trash: path => rm(path, { recursive: true }) } },
 };
 async function withCaches(t: TestContext) {
@@ -53,7 +53,6 @@ async function withCaches(t: TestContext) {
   const chrome = join(home, 'Library/Caches/Google/Chrome/Default');
   await put(join(gradle, 'file'), 3 * MB);
   await put(join(chrome, 'file'), 2 * MB);
-  await age(home, 30);
   return { home, gradle, chrome };
 }
 const exists = (path: string) => access(path).then(() => true, () => false);
@@ -183,7 +182,6 @@ test('asks before searching personal folders, and searches them only on yes', as
   const modules = join(home, 'Documents/app/node_modules');
   await put(join(modules, 'file'), 2 * MB);
   for (const name of ['package.json', 'yarn.lock']) await put(join(home, 'Documents/app', name), 10);
-  await age(home, 30);
   const questions: string[] = [];
   const ask = (answers: string[]) => async (question: string) => { questions.push(question); return answers.shift() ?? ''; };
   const no = await run(home, ['clean'], { overrides: quiet, ask: ask(['n']) });
@@ -233,4 +231,20 @@ test('leaving the checklist removes nothing and asks nothing', async t => {
   const { text } = await run(home, ['clean', '--all'], { overrides: quiet, pick: async () => false, ask: async () => assert.fail('asked') });
   assert.match(text, /Nothing was removed/);
   assert.equal(await exists(gradle), true);
+});
+
+test('the last look lists every item that needs a decision, with its warning', async t => {
+  const home = await tempHome(t);
+  for (let i = 0; i < 15; i++) await put(join(home, `Library/Application Support/com.gone${i}.app/x`), 2 * MB);
+  const overrides = { ...quiet, plan: { ...quiet!.plan, installedIds: async () => ['com.other.app'] } };
+  const pick: Io['pick'] = async items => { for (const item of items) item.selected = true; return true; };
+  const { text } = await run(home, ['clean', '--all'], { overrides, pick, ask: async () => 'n' });
+  for (let i = 0; i < 15; i++) assert.match(text, new RegExp(`com\\.gone${i}\\.app`));
+  assert.equal(text.match(/cannot be recovered/g)?.length, 15);
+});
+
+test('refuses to run as the administrator', async t => {
+  const { code, text } = await run(await tempHome(t), ['clean'], { uid: 0 });
+  assert.equal(code, 2);
+  assert.match(text, /sudo/);
 });

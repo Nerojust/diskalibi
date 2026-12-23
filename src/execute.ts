@@ -6,7 +6,8 @@ import { promisify } from 'node:util';
 import { check } from './guard.ts';
 import { dataDir } from './history.ts';
 import { findRunning, systemProcesses } from './processes.ts';
-import { measure } from './scan.ts';
+import { gitProblem } from './projects.ts';
+import { measure, projectAge } from './scan.ts';
 import type { Item, Outcome, Receipt } from './types.ts';
 
 const run = promisify(execFile);
@@ -54,11 +55,13 @@ export async function execute(items: Item[], options: ExecuteOptions): Promise<R
 
   for (const item of items) {
     progress?.(`Removing ${outcomes.length + 1} of ${items.length}...`);
+    const log = (entry: object) => save(appendFile(join(data, 'log.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`, { mode: 0o600 }));
+    if (!signal?.aborted) await log({ result: 'starting', path: item.path });
     const outcome: Outcome = signal?.aborted
       ? { path: item.path, ruleId: item.ruleId, bytes: 0, result: 'skipped', reason: 'you stopped the cleanup' }
       : await remove(item, home, tools);
     outcomes.push(outcome);
-    await save(appendFile(join(data, 'log.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), ...outcome })}\n`, { mode: 0o600 }));
+    await log(outcome);
   }
 
   const sum = (inTrash: boolean) => outcomes.filter(outcome => (outcome.result === 'trashed') === inTrash).reduce((total, outcome) => total + outcome.bytes, 0);
@@ -83,15 +86,27 @@ export async function execute(items: Item[], options: ExecuteOptions): Promise<R
 async function remove(item: Item, home: string, tools: Tools): Promise<Outcome> {
   const { path, ruleId, action, within, identity } = item;
   const done = (result: Outcome['result'], bytes: number, reason?: string): Outcome => ({ path, ruleId, bytes, result, ...(reason && { reason }) });
+  if (!item.selected) return done('skipped', 0, 'it was not selected');
+  const allowed = () => check(path, { home, within, expect: identity, mounts: tools.mounts });
   let size: number;
-  const verdict = await check(path, { home, within, expect: identity, mounts: tools.mounts });
-  if (!verdict.ok) return done('skipped', 0, verdict.reason);
+  const first = await allowed();
+  if (!first.ok) return done('skipped', 0, first.reason);
   try {
-    const busy = findRunning(item.processes, item.processes.length ? await tools.running() : []);
+    const commands = item.processes.length || item.project ? await tools.running() : [];
+    const busy = findRunning(item.processes, commands);
     if (busy) return done('skipped', 0, `${busy} is running`);
+    if (item.project) {
+      if (commands.some(line => line.includes(`${item.project}/`))) return done('skipped', 0, 'its project is running');
+      if (await projectAge(item.project) > (item.projectNewest ?? 0)) return done('skipped', 0, 'its project changed after you reviewed it');
+      const problem = await gitProblem(path);
+      if (problem) return done('skipped', 0, problem);
+    }
     const now = await measure(path);
     if (!now.complete) return done('skipped', 0, 'part of it could not be read');
     if (now.newest > item.newest) return done('skipped', 0, 'something inside changed after you reviewed it');
+    // Measuring can take a while, so look once more at the very end.
+    const last = await allowed();
+    if (!last.ok) return done('skipped', 0, last.reason);
     size = now.bytes;
   } catch (error) {
     return done('skipped', 0, `it could not be checked (${(error as Error).message.split('\n')[0]})`);

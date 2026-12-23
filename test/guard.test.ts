@@ -112,6 +112,11 @@ test('refuses cloud-synced folders under any of their usual names', async t => {
     await put(join(home, name, 'x/file'), 10);
     assert.equal((await check(join(home, name, 'x'), { home, within: home, ...quiet })).ok, false, name);
   }
+  await put(join(home, 'work/Dropbox/app/x'), 10);
+  assert.equal((await check(join(home, 'work/Dropbox/app'), { home, within: home, ...quiet })).ok, false);
+  await put(join(home, 'shared/.stfolder/x'), 10);
+  await put(join(home, 'shared/app/x'), 10);
+  assert.equal((await check(join(home, 'shared/app'), { home, within: home, ...quiet })).ok, false);
   await put(join(home, 'boxing-app/x/file'), 10);
   assert.equal((await check(join(home, 'boxing-app/x'), { home, within: home, ...quiet })).ok, true);
 });

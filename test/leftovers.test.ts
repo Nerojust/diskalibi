@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { basename, join } from 'node:path';
 import { test } from 'node:test';
-import { findLeftovers, spotlightWorks } from '../src/leftovers.ts';
+import { findLeftovers, readIds, spotlightWorks } from '../src/leftovers.ts';
 import { put, tempHome } from './helpers.ts';
 
 async function found(home: string, installedIds: () => Promise<string[]>) {
@@ -29,4 +29,11 @@ test('does not trust Spotlight when it misses most of the Applications folder', 
   assert.equal(spotlightWorks(new Set(apps), apps), true);
   assert.equal(spotlightWorks(new Set(['/Applications/A.app']), apps), false);
   assert.equal(spotlightWorks(new Set(), []), false);
+});
+
+test('one unreadable app is enough to offer no leftovers', async () => {
+  const read = async (app: string) => (app.includes('Odd') ? '' : 'com.a.b');
+  assert.deepEqual(await readIds(['/Applications/A.app'], ['/Applications/A.app'], read), ['com.a.b']);
+  assert.deepEqual(await readIds(['/Applications/A.app', '/Applications/Odd.app'], ['/Applications/Odd.app'], read), []);
+  assert.deepEqual(await readIds(['/Applications/A.app', '/deep/Odd.app'], ['/Applications/A.app'], read), ['com.a.b']);
 });

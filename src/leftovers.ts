@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { access, readdir } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -21,17 +21,29 @@ async function systemApps(): Promise<string[]> {
     (await readdir(dir).catch(() => [])).filter(name => name.endsWith('.app')).map(name => join(dir, name))))).flat();
   if (!spotlightWorks(apps, listed)) return [];
   for (const app of listed) apps.add(app);
+  return readIds([...apps], listed, async app => {
+    const plist = await run('/usr/bin/plutil', ['-extract', 'CFBundleIdentifier', 'raw', '-o', '-', join(app, 'Contents/Info.plist')]).then(result => result.stdout.trim(), () => '');
+    if (plist) return plist;
+    // iPhone apps on a Mac keep their details elsewhere, but Spotlight knows them.
+    const known = await run('/usr/bin/mdls', ['-name', 'kMDItemCFBundleIdentifier', '-raw', app]).then(result => result.stdout.trim(), () => '');
+    return known === '(null)' ? '' : known;
+  });
+}
+
+/** Empty when any app in the Applications folders cannot be identified: its data must not look abandoned. */
+export async function readIds(apps: string[], listed: string[], read: (app: string) => Promise<string>): Promise<string[]> {
   const ids: string[] = [];
+  const mustKnow = new Set(listed);
+  let sure = true;
   const queue = [...apps];
   await Promise.all(Array.from({ length: 8 }, async () => {
     for (let app = queue.pop(); app; app = queue.pop()) {
-      const info = join(app, 'Contents/Info.plist');
-      if (!(await access(info).then(() => true, () => false))) continue;
-      const id = await run('/usr/bin/plutil', ['-extract', 'CFBundleIdentifier', 'raw', '-o', '-', info]).then(result => result.stdout.trim(), () => '');
+      const id = await read(app);
       if (id) ids.push(id);
+      else if (mustKnow.has(app)) sure = false;
     }
   }));
-  return ids;
+  return sure ? ids : [];
 }
 
 /**

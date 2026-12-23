@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { access, chmod, lstat, mkdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { execute, lastReceipt, type Tools } from '../src/execute.ts';
-import { measure } from '../src/scan.ts';
+import { measure, projectAge } from '../src/scan.ts';
 import type { Action, Item } from '../src/types.ts';
 import { MB, put, tempHome } from './helpers.ts';
 
@@ -172,4 +173,59 @@ test('a damaged receipt is ignored', async t => {
     await writeFile(join(home, 'Library/Application Support/diskalibi/receipt.json'), text);
     assert.equal(await lastReceipt(home), undefined, text);
   }
+});
+
+test('never removes an item that is not selected', async t => {
+  const home = await tempHome(t);
+  const one = { ...await item(join(home, 'a/x')), selected: false };
+  const receipt = await execute([one], { home, settleMs: 0, tools: tools() });
+  assert.equal(receipt.outcomes[0]!.result, 'skipped');
+  assert.equal(await exists(one.path), true);
+});
+
+async function projectItem(home: string, name = 'node_modules') {
+  const one = await item(join(home, 'app', name));
+  for (const file of ['package.json', 'yarn.lock']) await put(join(home, 'app', file), 10);
+  const project = join(home, 'app');
+  return { ...one, project, projectNewest: await projectAge(project) };
+}
+
+test('leaves a build folder alone if its project changed after the review', async t => {
+  const home = await tempHome(t);
+  const one = await projectItem(home);
+  await new Promise(done => setTimeout(done, 20));
+  await put(join(home, 'app/src/new.js'), 10);
+  const receipt = await execute([one], { home, settleMs: 0, tools: tools() });
+  assert.match(receipt.outcomes[0]!.reason!, /project changed/);
+  assert.equal(await exists(one.path), true);
+});
+
+test('removing one build folder does not make its neighbour look changed', async t => {
+  const home = await tempHome(t);
+  const first = await item(join(home, 'app/android/app/build'));
+  const second = await projectItem(home);
+  await new Promise(done => setTimeout(done, 20));
+  const receipt = await execute([first, second], { home, settleMs: 0, tools: tools() });
+  assert.deepEqual(receipt.outcomes.map(outcome => outcome.result), ['removed', 'removed']);
+});
+
+test('checks git again before removing a build folder', async t => {
+  const home = await tempHome(t);
+  const one = await projectItem(home);
+  execFileSync('git', ['init', '-q', join(home, 'app')]);
+  execFileSync('git', ['-C', join(home, 'app'), 'add', '-f', 'node_modules']);
+  one.projectNewest = await projectAge(one.project);
+  const receipt = await execute([one], { home, settleMs: 0, tools: tools() });
+  assert.match(receipt.outcomes[0]!.reason!, /git/);
+  assert.equal(await exists(one.path), true);
+});
+
+test('writes down what it is about to remove before removing it', async t => {
+  const home = await tempHome(t);
+  const one = await item(join(home, 'a/x'), 'trash');
+  let log = '';
+  await execute([one], { home, settleMs: 0, tools: tools([0], {
+    trash: async path => { log = await readFile(join(home, 'Library/Application Support/diskalibi/log.jsonl'), 'utf8'); await rm(path, { recursive: true }); },
+  }) });
+  assert.match(log, /"starting".*a\/x|a\/x.*"starting"/);
 });

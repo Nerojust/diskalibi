@@ -14,7 +14,20 @@ process.on('SIGINT', () => {
 });
 const interactive = process.stdin.isTTY && process.stdout.isTTY;
 
+/** Throws away keys pressed before the question appeared, so they cannot answer it. */
+async function discardTyped(): Promise<void> {
+  const { stdin } = process;
+  const drop = (data: Buffer) => { if (data.includes(3)) stop.abort(); };
+  stdin.setRawMode(true);
+  stdin.on('data', drop);
+  await new Promise(done => setTimeout(done, 150));
+  stdin.off('data', drop);
+  stdin.setRawMode(false);
+  stdin.pause();
+}
+
 async function ask(question: string): Promise<string> {
+  await discardTyped();
   const prompt = createInterface({ input: process.stdin, output: process.stdout });
   prompt.once('SIGINT', () => stop.abort());
   try {

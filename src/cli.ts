@@ -19,6 +19,8 @@ export type Io = {
   progress?: (text: string) => void;
   signal?: AbortSignal;
   color?: boolean;
+  /** The user's number; 0 is the administrator. */
+  uid?: number;
   /** Opens the Full Disk Access page of System Settings. */
   openSettings?: () => Promise<void>;
   overrides?: { plan?: Partial<PlanOptions>; execute?: Partial<ExecuteOptions> };
@@ -67,6 +69,10 @@ export async function main(argv: string[], given: Io): Promise<number> {
   if (values.help) {
     io.out(HELP + RULE_IDS.join(', '));
     return 0;
+  }
+  if ((io.uid ?? process.getuid?.()) === 0) {
+    io.out('Run diskalibi without sudo. It never needs administrator access.');
+    return 2;
   }
   const [command = 'why', ...extra] = positionals;
   if (!['why', 'clean', 'receipt'].includes(command) || extra.length) {
@@ -177,23 +183,32 @@ function stopped(io: Io): number {
   return 130;
 }
 
-/** A last look at the choice, largest first, before the final question. */
+/** A last look at the choice. Everything that cannot be rebuilt is always listed in full. */
 function printChosen(items: Item[], io: Io): void {
   const paint = painter(io.color ?? false);
-  if (items.length) io.out(`\n${paint.bold('You chose')}`);
-  const shown = [...items].sort((a, b) => Number(b.review) - Number(a.review) || b.bytes - a.bytes).slice(0, 12);
-  for (const item of shown) io.out(`  ${size(item.bytes).padStart(8)}  ${show(item.path, io.home)}${item.review ? paint.yellow('  needs your decision') : ''}`);
-  if (items.length > shown.length) io.out(paint.dim(`  ...and ${items.length - shown.length} more`));
+  const row = (item: Item) => io.out(`  ${size(item.bytes).padStart(8)}  ${show(item.path, io.home)}`);
+  const review = items.filter(item => item.review);
+  const safe = items.filter(item => !item.review);
+  if (review.length) io.out(`\n${paint.yellow(paint.bold(`You chose ${count(review)} that needed your decision`))}`);
+  for (const item of review) {
+    row(item);
+    io.out(paint.yellow(`            ${clear(item.cost)}`));
+  }
+  if (safe.length) io.out(`\n${paint.bold(`You chose ${count(safe)} that can be rebuilt`)}`);
+  safe.slice(0, 12).forEach(row);
+  if (safe.length > 12) {
+    const kinds = Map.groupBy(safe.slice(12), item => item.name.split(':')[0]!);
+    io.out(paint.dim(`  ...and ${safe.length - 12} more: ${[...kinds].map(([kind, list]) => `${list.length} ${clear(kind)}`).join(', ')}`));
+  }
 }
 
 function line(item: Item, index: number): string {
-  const amount = `${item.upTo ? 'up to ' : ''}${size(item.bytes)}`;
-  return `${String(index + 1).padStart(3)} [${item.selected ? 'x' : ' '}] ${amount.padEnd(14)} ${clear(item.name)}`;
+  return `${String(index + 1).padStart(3)} [${item.selected ? 'x' : ' '}] ${size(item.bytes).padEnd(9)} ${clear(item.name)}`;
 }
 
 function printPlan(items: Item[], skipped: Plan['skipped'], io: Io): void {
   const print = (item: Item) => {
-    io.out(`${line(item, items.indexOf(item))}\n        ${show(item.path, io.home)}\n        ${item.why}. ${item.cost}.`);
+    io.out(`${line(item, items.indexOf(item))}\n        ${show(item.path, io.home)}\n        ${clear(`${item.why}. ${item.cost}.`)}`);
   };
   const safe = items.filter(item => !item.review);
   const review = items.filter(item => item.review);

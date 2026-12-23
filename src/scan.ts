@@ -1,5 +1,7 @@
 import { lstat, readdir, realpath, statfs } from 'node:fs/promises';
+import type { Stats } from 'node:fs';
 import { join } from 'node:path';
+import { KINDS } from './projects.ts';
 import type { Folder, Scan, Skip } from './types.ts';
 
 /** Folders macOS asks permission for, or that hold personal data. */
@@ -22,14 +24,24 @@ export type ScanOptions = {
   deviceOf?: (path: string) => Promise<number>;
   /** Folder names to leave out. */
   ignore?: Set<string>;
+  /** Judge age by files alone, so removing a neighbouring folder does not count as a change. */
+  filesOnly?: boolean;
+  /** Called for everything found. */
+  onEntry?: (path: string, isFolder: boolean) => void;
 };
+
+/**
+ * Copying or unzipping can give a new file an old date, but not an old change
+ * time (ctime), which programs cannot set.
+ */
+export const lastChange = (info: Stats): number => Math.max(info.mtimeMs, info.birthtimeMs, info.ctimeMs);
 
 type Node = Folder & { path: string; parent?: Node };
 
 export const deviceOfPath = async (path: string): Promise<number> => (await lstat(path)).dev;
 
 export async function scan(options: ScanOptions): Promise<Scan> {
-  const { all = false, signal, onProgress, deviceOf = deviceOfPath, ignore } = options;
+  const { all = false, signal, onProgress, deviceOf = deviceOfPath, ignore, filesOnly = false, onEntry } = options;
   const root = await realpath(options.home);
   const device = await deviceOf(root);
   const hidden = new Set(all ? [] : PRIVATE.map(name => join(root, name)));
@@ -55,7 +67,7 @@ export async function scan(options: ScanOptions): Promise<Scan> {
         skipped.push({ path: node.path, reason: 'other-volume' });
         return;
       }
-      node.newest = (await lstat(node.path)).mtimeMs;
+      if (!filesOnly) node.newest = lastChange(await lstat(node.path));
       entries = await readdir(node.path, { withFileTypes: true });
     } catch (error) {
       return skip(node, node.path, error);
@@ -64,6 +76,7 @@ export async function scan(options: ScanOptions): Promise<Scan> {
       const path = join(node.path, entry.name);
       if (entry.isDirectory()) {
         if (ignore?.has(entry.name)) continue;
+        onEntry?.(path, true);
         if (hidden.has(path)) {
           node.complete = false;
           skipped.push({ path, reason: 'private' });
@@ -74,9 +87,10 @@ export async function scan(options: ScanOptions): Promise<Scan> {
         queue.push(child);
         continue;
       }
+      onEntry?.(path, false);
       try {
         const info = await lstat(path);
-        node.newest = Math.max(node.newest, info.mtimeMs, info.birthtimeMs);
+        node.newest = Math.max(node.newest, lastChange(info));
         if (info.nlink > 1) {
           const id = `${info.dev}:${info.ino}`;
           if (linked.has(id)) continue;
@@ -125,8 +139,14 @@ export async function scan(options: ScanOptions): Promise<Scan> {
 /** Size and age of one file or folder. */
 export async function measure(path: string, options: Omit<ScanOptions, 'home' | 'all'> = {}) {
   const info = await lstat(path);
-  if (info.isFile()) return { bytes: info.blocks * 512, newest: Math.max(info.mtimeMs, info.birthtimeMs), complete: true };
+  if (info.isFile()) return { bytes: info.blocks * 512, newest: lastChange(info), complete: true };
   const result = await scan({ home: path, all: true, ...options });
   const top = result.folders[result.root]!;
   return { ...top, complete: top.complete && result.complete && !result.skipped.some(skip => skip.reason === 'other-volume') };
+}
+
+/** When a project's own files last changed, leaving build folders out. Infinity when some cannot be read. */
+export async function projectAge(project: string, signal?: AbortSignal): Promise<number> {
+  const { newest, complete } = await measure(project, { signal, filesOnly: true, ignore: new Set(KINDS.map(kind => kind.folder)) });
+  return complete ? newest : Infinity;
 }

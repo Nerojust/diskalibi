@@ -1,9 +1,12 @@
 import { emitKeypressEvents, type Key } from 'node:readline';
 import type { Item } from './types.ts';
-import { painter, press, renderPicker, type Picker } from './ui.ts';
+import { painter, press, renderPicker, tooSmall, type Picker } from './ui.ts';
 
-const OPEN = '\x1b[?1049h\x1b[?25l';
-const CLOSE = '\x1b[?25h\x1b[?1049l';
+// Own screen, no cursor, no line wrap, and pasted text marked as such.
+const OPEN = '\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?2004h';
+const CLOSE = '\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[?1049l';
+/** Keys pressed before the list could be seen are not answers to it. */
+const IGNORE_MS = 300;
 
 /** Full-screen checklist. Resolves true only when the person chooses to continue. */
 export function pick(items: Item[], options: { home: string; color: boolean; trash: boolean; signal: AbortSignal; stop: () => void }): Promise<boolean> {
@@ -15,6 +18,8 @@ export function pick(items: Item[], options: { home: string; color: boolean; tra
     stdout.write(`\x1b[H${lines.map(line => `${line}\x1b[K`).join('\n')}\x1b[J`);
   };
   return new Promise((resolve, reject) => {
+    const shown = Date.now();
+    let pasting = false;
     const restore = () => stdout.write(CLOSE);
     const finish = (settle: () => void) => {
       stdin.off('keypress', onKey);
@@ -31,9 +36,14 @@ export function pick(items: Item[], options: { home: string; color: boolean; tra
     const onKey = (_: string | undefined, key: Key) => {
       try {
         const name = key.ctrl ? `ctrl-${key.name}` : key.name ?? '';
+        if (name === 'ctrl-c') return options.stop(); // Fires abort, which cancels.
+        if (name === 'paste-start') pasting = true;
+        if (name === 'paste-end') pasting = false;
+        const leaving = name === 'q' || name === 'escape';
+        if (pasting || Date.now() - shown < IGNORE_MS) return;
+        if (tooSmall(stdout.rows || 24, stdout.columns || 80) && !leaving) return;
         const result = press(state, name);
-        if (name === 'ctrl-c') options.stop(); // Fires abort, which cancels.
-        else if (result) finish(() => resolve(result === 'continue'));
+        if (result) finish(() => resolve(result === 'continue'));
         else draw();
       } catch (error) {
         finish(() => reject(error));

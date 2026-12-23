@@ -20,11 +20,29 @@ export function bar(share: number, width: number): string {
   return '█'.repeat(full) + '░'.repeat(width - full);
 }
 
+/** Columns a text takes up in the terminal: Chinese, Japanese, Korean and emoji take two. */
+export const width = (text: string): number => {
+  let columns = 0;
+  for (const letter of text) {
+    if (/\p{M}/u.test(letter)) continue;
+    columns += /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]|\p{Emoji_Presentation}|[\u{20000}-\u{3fffd}]/u.test(letter) ? 2 : 1;
+  }
+  return columns;
+};
+const pad = (text: string, to: number): string => text + ' '.repeat(Math.max(0, to - width(text)));
+
+/** Too small to see what is being chosen. */
+export const tooSmall = (rows: number, columns: number): boolean => rows < 10 || columns < 40;
+
 /** Cut to a width, keeping the end, which is the useful part of a path. */
-function fit(text: string, width: number, keep: 'start' | 'end' = 'start'): string {
+function fit(text: string, most: number, keep: 'start' | 'end' = 'start'): string {
   const letters = [...clear(text)];
-  if (letters.length <= width) return letters.join('');
-  return keep === 'start' ? `${letters.slice(0, width - 1).join('')}…` : `…${letters.slice(letters.length - width + 1).join('')}`;
+  if (width(letters.join('')) <= most) return letters.join('');
+  while (letters.length && width(letters.join('')) > most - 1) {
+    if (keep === 'start') letters.pop();
+    else letters.shift();
+  }
+  return keep === 'start' ? `${letters.join('')}…` : `…${letters.join('')}`;
 }
 
 export type Picker = { items: Item[]; cursor: number; top: number };
@@ -62,6 +80,7 @@ export function press(state: Picker, key: string): 'continue' | 'cancel' | undef
 export function renderPicker(state: Picker, view: View): string[] {
   const { home, rows, columns, paint, trash } = view;
   const { items, cursor } = state;
+  if (tooSmall(rows, columns)) return ['Please make', 'this window', 'larger.'].slice(0, rows).map(text => text.slice(0, columns));
   const chosen = items.filter(item => item.selected);
   const largest = Math.max(1, ...items.map(item => item.bytes));
   const barWidth = columns >= 90 ? 16 : columns >= 64 ? 8 : 0;
@@ -79,8 +98,8 @@ export function renderPicker(state: Picker, view: View): string[] {
     const here = index === cursor;
     if (here) cursorLine = list.length;
     const mark = item.selected ? paint.green('●') : paint.dim('○');
-    const name = fit(item.name, nameWidth).padEnd(nameWidth);
-    const amount = `${item.upTo ? '≤' : ''}${size(item.bytes)}`.padStart(9);
+    const name = pad(fit(item.name, nameWidth), nameWidth);
+    const amount = size(item.bytes).padStart(9);
     const meter = barWidth ? `  ${paint.dim(bar(item.bytes / largest, barWidth))}` : '';
     list.push(`${here ? paint.cyan('›') : ' '} ${mark} ${here ? paint.bold(name) : name} ${amount}${meter}`);
   });

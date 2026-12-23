@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { stripVTControlCharacters as plain } from 'node:util';
 import type { Item } from '../src/types.ts';
-import { bar, painter, press, renderPicker, type Picker } from '../src/ui.ts';
+import { bar, painter, press, renderPicker, tooSmall, width, type Picker } from '../src/ui.ts';
 
 const MB = 1_000_000;
 const item = (name: string, review = false, bytes = MB): Item => ({
@@ -79,4 +79,21 @@ test('bars and colour', () => {
   assert.equal(bar(NaN, 4), '░░░░');
   assert.equal(painter(false).bold('x'), 'x');
   assert.equal(painter(true).bold('x'), '\x1b[1mx\x1b[22m');
+});
+
+test('wide characters are counted as two columns', () => {
+  assert.equal(width('日本語'), 6);
+  assert.equal(width('a👍b'), 4);
+  const state = start([item('写真のバックアップ'.repeat(8))]);
+  for (const line of renderPicker(state, view)) assert.ok(width(line) <= 80, line);
+});
+
+test('a window too small to show the choice says so', () => {
+  for (const [rows, columns] of [[6, 80], [24, 20]] as const) {
+    assert.equal(tooSmall(rows, columns), true);
+    const lines = renderPicker(start(many()), { ...view, rows, columns });
+    assert.ok(lines.length <= rows);
+    assert.match(lines.join(' '), /larger/);
+  }
+  assert.equal(tooSmall(12, 40), false);
 });

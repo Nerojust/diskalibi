@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { test } from 'node:test';
 import { plan, type PlanOptions } from '../src/plan.ts';
 import { KINDS } from '../src/projects.ts';
 import { RULES } from '../src/rules.ts';
-import { age, MB, put, tempHome } from './helpers.ts';
+import { age, MB, NOW, put, tempHome } from './helpers.ts';
 
 const make = (home: string, extra: Partial<PlanOptions> = {}) =>
-  plan({ home, running: async () => [], hasTool: async () => true, installedIds: async () => [], ...extra });
+  plan({ home, now: NOW, running: async () => [], hasTool: async () => true, installedIds: async () => [], ...extra });
 
 test('offers an unused cache, ticked, with its cost', async t => {
   const home = await tempHome(t);
@@ -67,7 +67,7 @@ test('never offers _npx', async t => {
   await age(join(home, '.npm'), 20);
   const { items } = await make(home);
   assert.deepEqual(items.map(item => basename(item.path)), ['_cacache']);
-  assert.deepEqual(items[0]!.action, { type: 'command', argv: ['npm', 'cache', 'clean', '--force', '--cache', join(home, '.npm')] });
+  assert.deepEqual(items[0]!.action, { type: 'command', argv: ['npm', 'cache', 'clean', '--force', '--no-update-notifier', '--cache', join(home, '.npm')] });
 });
 
 test('build folders are judged by the age of their project', async t => {
@@ -173,10 +173,11 @@ test('leaves alone a build folder with files tracked by git', async t => {
   const home = await tempHome(t);
   for (const name of ['tracked', 'ignored']) {
     const project = join(home, name);
-    await put(join(project, 'build/file'), 2 * MB);
+    await put(join(project, 'build/tmp/file'), 2 * MB);
     await put(join(project, 'build.gradle'), 10);
     execFileSync('git', ['init', '-q', project]);
-    if (name === 'tracked') execFileSync('git', ['-C', project, 'add', '-f', 'build/file']);
+    if (name === 'ignored') await writeFile(join(project, '.gitignore'), 'build\n');
+    if (name === 'tracked') execFileSync('git', ['-C', project, 'add', '-f', 'build/tmp/file']);
     await age(project, 30);
   }
   const { items, skipped } = await make(home);
@@ -184,23 +185,11 @@ test('leaves alone a build folder with files tracked by git', async t => {
   assert.match(skipped[0]!.reason, /tracked by git/);
 });
 
-test('an Android build holding a release app needs a decision', async t => {
-  const home = await tempHome(t);
-  for (const [name, file] of [['shipped', 'outputs/bundle/release/app-release.aab'], ['plain', 'outputs/apk/debug/app-debug.apk']] as const) {
-    await put(join(home, name, 'build', file), 2 * MB);
-    await put(join(home, name, 'build.gradle'), 10);
-  }
-  await age(home, 30);
-  const { items } = await make(home);
-  assert.deepEqual(items.map(item => [item.name, item.selected]), [['Gradle build: plain', true], ['Gradle build: shipped', false]]);
-  assert.match(items[1]!.cost, /release/);
-});
-
 test('Homebrew: only old downloads, never the brew command', async t => {
   const home = await tempHome(t);
   await put(join(home, 'Library/Caches/Homebrew/downloads/old.tar.gz'), 2 * MB);
   await put(join(home, 'Library/Caches/Homebrew/downloads/new.tar.gz'), 2 * MB);
-  await age(join(home, 'Library/Caches/Homebrew/downloads/old.tar.gz'), 30);
+  await age(join(home, 'Library/Caches/Homebrew/downloads/new.tar.gz'), 3);
   const { items } = await make(home);
   assert.deepEqual(items.map(item => [item.ruleId, basename(item.path), item.action.type]), [['homebrew', 'old.tar.gz', 'delete']]);
   assert.ok(!RULES.some(rule => rule.action.type === 'command' && rule.action.argv[0] === 'brew'));
@@ -234,4 +223,116 @@ test('under npx, says how to clean the npm cache', async t => {
   assert.deepEqual(items, []);
   assert.match(skipped[0]!.reason, /npm install -g diskalibi/);
   assert.doesNotMatch(skipped[0]!.reason, /close it/);
+});
+
+const gradle = async (home: string, project: string, file: string) => {
+  await put(join(home, project, 'build', file), 2 * MB);
+  await put(join(home, project, 'build.gradle'), 10);
+};
+
+test('finished apps and crash-report files make a build folder need a decision', async t => {
+  const home = await tempHome(t);
+  const files = ['outputs/bundle/release/app.aab', 'outputs/apk/prod/app-prod.apk', 'outputs/mapping/release/mapping.txt', 'outputs/aar/lib-release.aar',
+    'compose/binaries/main-release/dmg/App.dmg', 'libs/tool.jar', 'distributions/tool.zip'];
+  for (const [index, file] of files.entries()) await gradle(home, `p${index}`, file);
+  await gradle(home, 'plain', 'outputs/apk/debug/app-debug.apk');
+  await put(join(home, 'rust/target/release/bundle/dmg/App.dmg'), 2 * MB);
+  for (const file of ['Cargo.toml', 'Cargo.lock', 'target/CACHEDIR.TAG']) await put(join(home, 'rust', file), 10);
+  const { items } = await make(home);
+  assert.deepEqual(items.filter(item => item.selected).map(item => item.name), ['Gradle build: plain']);
+  assert.equal(items.filter(item => item.review).length, files.length + 1);
+  for (const item of items.filter(other => other.review)) assert.match(item.cost, /^Contains /);
+});
+
+test('a build folder holding something Gradle does not make needs a decision', async t => {
+  const home = await tempHome(t);
+  await gradle(home, 'app', 'intermediates/x');
+  await put(join(home, 'app/build/handmade.psd'), 10);
+  const { items } = await make(home);
+  assert.equal(items[0]!.selected, false);
+  assert.match(items[0]!.cost, /handmade\.psd/);
+});
+
+test('leaves alone build folders with files git does not know about', async t => {
+  const home = await tempHome(t);
+  await gradle(home, 'app', 'intermediates/x');
+  execFileSync('git', ['init', '-q', join(home, 'app')]);
+  const { items, skipped } = await make(home);
+  assert.deepEqual(items, []);
+  assert.match(skipped[0]!.reason, /git/);
+});
+
+test('leaves alone a build folder with a git project cloned inside', async t => {
+  const home = await tempHome(t);
+  await put(join(home, 'app/node_modules/lib/index.js'), 2 * MB);
+  for (const file of ['package.json', 'yarn.lock']) await put(join(home, 'app', file), 10);
+  execFileSync('git', ['init', '-q', join(home, 'app/node_modules/lib')]);
+  const { items, skipped } = await make(home);
+  assert.deepEqual(items, []);
+  assert.match(skipped[0]!.reason, /git project/);
+});
+
+test('leaves alone a Dart folder holding a database', async t => {
+  const home = await tempHome(t);
+  await put(join(home, 'app/.dart_tool/sqflite_common_ffi/databases/a.db'), 2 * MB);
+  for (const file of ['pubspec.yaml', 'pubspec.lock']) await put(join(home, 'app', file), 10);
+  const { items, skipped } = await make(home);
+  assert.deepEqual(items, []);
+  assert.match(skipped[0]!.reason, /database/);
+});
+
+test('git settings from the environment cannot hide tracked files', async t => {
+  const home = await tempHome(t);
+  await gradle(home, 'app', 'intermediates/x');
+  execFileSync('git', ['init', '-q', join(home, 'app')]);
+  execFileSync('git', ['-C', join(home, 'app'), 'add', '-f', 'build']);
+  execFileSync('git', ['init', '-q', join(home, 'other')]);
+  process.env.GIT_DIR = join(home, 'other/.git');
+  t.after(() => { delete process.env.GIT_DIR; });
+  assert.deepEqual((await make(home)).items, []);
+});
+
+test('a copy made today is recent, whatever its dates say', async t => {
+  const home = await tempHome(t);
+  await put(join(home, '.gradle/caches/8.1/file'), 2 * MB);
+  await age(join(home, '.gradle'), 500);
+  const { items } = await make(home, { now: Date.now() + 2 * 86_400_000 });
+  assert.deepEqual(items, []);
+});
+
+test('leaves alone a project that is running', async t => {
+  const home = await tempHome(t);
+  await put(join(home, 'srv/node_modules/x'), 2 * MB);
+  for (const file of ['package.json', 'yarn.lock']) await put(join(home, 'srv', file), 10);
+  const { items, skipped } = await make(home, { running: async () => [`node ${home}/srv/index.js`] });
+  assert.deepEqual(items, []);
+  assert.match(skipped[0]!.reason, /is running/);
+});
+
+test('app caches known to hold real data are never offered', async t => {
+  const home = await tempHome(t);
+  await put(join(home, 'Library/Caches/JetBrains/Idea/x'), 2 * MB);
+  await put(join(home, 'Library/Caches/pypoetry/venv/x'), 2 * MB);
+  await put(join(home, 'Library/Caches/SomeIde/v1/LocalHistory/x'), 2 * MB);
+  await put(join(home, 'Library/Caches/com.acme.app/x'), 2 * MB);
+  const { items } = await make(home, { limits: { cache: MB } });
+  assert.deepEqual(items.map(item => basename(item.path)), ['com.acme.app']);
+  assert.match(items[0]!.cost, /some apps keep real data/);
+});
+
+test('CocoaPods deletes the folder shown; there is no pnpm rule', async t => {
+  const home = await tempHome(t);
+  await put(join(home, 'Library/Caches/CocoaPods/Pods/x'), 2 * MB);
+  const { items } = await make(home);
+  assert.deepEqual(items.map(item => [item.path, item.action.type]), [[join(home, 'Library/Caches/CocoaPods/Pods'), 'delete']]);
+  assert.ok(!RULES.some(rule => rule.id === 'pnpm'));
+});
+
+test('"debug" in an app\'s name does not make its release disposable', async t => {
+  const home = await tempHome(t);
+  await gradle(home, 'a', 'outputs/apk/release/debugger-release.apk');
+  await gradle(home, 'b', 'outputs/apk/prod/debug-tool.apk');
+  await gradle(home, 'c', 'outputs/apk/demoDebug/x.apk');
+  const { items } = await make(home);
+  assert.deepEqual(items.map(item => [item.name, item.selected]).sort(), [['Gradle build: a', false], ['Gradle build: b', false], ['Gradle build: c', true]]);
 });

@@ -2,7 +2,7 @@ export type Folder = {
   bytes: number;
   /** Bytes in files created during the last 7 days. */
   recentBytes: number;
-  /** Latest modification or creation time of anything inside. */
+  /** Latest time anything inside changed. */
   newest: number;
   /** False when something inside could not be, or was not, measured. */
   complete: boolean;
@@ -40,8 +40,6 @@ export type Rule = {
   processes: string[];
   /** In commands, <home> is replaced with the home folder. */
   action: Action;
-  /** The command decides what is old enough, so the size is a maximum. */
-  toolDecides?: boolean;
   review?: boolean;
   /** Official documentation that justifies the rule. */
   source: string;
@@ -64,8 +62,9 @@ export type Item = {
   selected: boolean;
   /** Might matter to someone: only a person may confirm it, never --yes. */
   review: boolean;
-  /** The real saving may be smaller than `bytes`. */
-  upTo: boolean;
+  /** For build folders: the project beside it, and when its files last changed. */
+  project?: string;
+  projectNewest?: number;
 };
 
 export type Plan = {

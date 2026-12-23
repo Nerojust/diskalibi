@@ -1,13 +1,13 @@
 import { lstat, readdir, realpath } from 'node:fs/promises';
 import { extname, join } from 'node:path';
-import { isCloud, PACKAGE } from './guard.ts';
+import { hasCloudMarker, isCloud, isPackage } from './guard.ts';
 import { buildFolderKind, KINDS } from './projects.ts';
-import { PRIVATE } from './scan.ts';
+import { lastChange, PRIVATE } from './scan.ts';
 import type { Limits } from './types.ts';
 
 const DAY = 86_400_000;
 const INSTALLERS = new Set(['.dmg', '.pkg', '.iso', '.xip', '.ipsw']);
-const NEVER = new Set(['Library', ...PRIVATE.filter(name => name === 'Pictures'), 'Music/Music', 'Movies/TV']);
+const NEVER = new Set(['Library', ...PRIVATE.filter(name => name === 'Pictures'), 'Music/Music', 'Music/iTunes', 'Movies/TV']);
 const FOLDERS = new Set(KINDS.map(kind => kind.folder));
 
 export const LIMITS: Limits = { large: 500_000_000, installer: 50_000_000, cache: 50_000_000 };
@@ -30,7 +30,7 @@ export async function sweep(options: SweepOptions): Promise<{ projects: Found[];
     const installer = INSTALLERS.has(extname(path).toLowerCase());
     const info = await lstat(path);
     const bytes = info.blocks * 512;
-    const days = (now - Math.max(info.mtimeMs, info.birthtimeMs)) / DAY;
+    const days = (now - lastChange(info)) / DAY;
     if (installer && bytes >= limits.installer && days >= 14) files.push({ ruleId: 'installers', name: 'Old installer', path });
     else if (bytes >= limits.large && days >= 90) files.push({ ruleId: 'large-files', name: 'Large old file', path });
   }
@@ -38,14 +38,16 @@ export async function sweep(options: SweepOptions): Promise<{ projects: Found[];
   async function visit(folder: string): Promise<string[]> {
     if ((await lstat(folder)).dev !== dev) return [];
     const next: string[] = [];
-    for (const entry of await readdir(folder, { withFileTypes: true })) {
+    const entries = await readdir(folder, { withFileTypes: true });
+    if (folder !== home && hasCloudMarker(entries.map(entry => entry.name))) return [];
+    for (const entry of entries) {
       const path = join(folder, entry.name);
       if (entry.isFile()) {
-        await visitFile(path).catch(() => {});
+        if (!isPackage(entry.name)) await visitFile(path).catch(() => {});
       } else if (entry.isDirectory()) {
-        const kind = FOLDERS.has(entry.name) ? await buildFolderKind(path) : undefined;
+        const kind = FOLDERS.has(entry.name) && folder !== home ? await buildFolderKind(path) : undefined;
         if (kind) projects.push({ ruleId: kind.id, name: kind.name, path });
-        else if (!entry.name.startsWith('.') && entry.name !== 'node_modules' && !PACKAGE.test(entry.name) && !avoid.has(path) && !(folder === home && isCloud(entry.name))) next.push(path);
+        else if (!entry.name.startsWith('.') && entry.name !== 'node_modules' && !isPackage(entry.name) && !avoid.has(path) && !isCloud(entry.name, folder === home)) next.push(path);
       }
     }
     return next;

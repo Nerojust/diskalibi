@@ -6,15 +6,17 @@ import { check } from './guard.ts';
 import { inside } from './history.ts';
 import { findLeftovers } from './leftovers.ts';
 import { findRunning, systemProcesses } from './processes.ts';
-import { KINDS } from './projects.ts';
+import { gitProblem, inspector, KINDS } from './projects.ts';
 import { RULES } from './rules.ts';
-import { measure } from './scan.ts';
+import { measure, projectAge } from './scan.ts';
 import { LIMITS, sweep } from './sweep.ts';
 import type { Action, Item, Limits, Plan, Rule } from './types.ts';
 
 const DAY = 86_400_000;
 const UNUSED_DAYS = 14;
 const SMALLEST = 1_000_000;
+/** JetBrains keeps your edit history here, and Poetry your environments. */
+const REAL_DATA = new Set(['JetBrains', 'pypoetry']);
 
 export type PlanOptions = {
   home: string;
@@ -41,11 +43,11 @@ export type Candidate = {
   /** Set when the tool's own command does the work. */
   command?: string[];
   processes?: string[];
-  review?: boolean; upTo?: boolean;
+  review?: boolean;
+  kindId?: string;
   /** Judge age by this folder instead, leaving build folders out. */
   project?: string;
   smallest?: number;
-  anyAge?: boolean;
 };
 
 async function onPath(name: string): Promise<boolean> {
@@ -67,27 +69,42 @@ export async function plan(options: PlanOptions): Promise<Plan> {
     skipped.set(key, entry);
   }
 
+  const commands = await running();
+
   async function add(candidate: Candidate): Promise<void> {
     if (signal?.aborted) return;
-    const { ruleId, name, path, within, why, cost, command, processes = [], review = false, upTo = false, project, smallest = SMALLEST, anyAge } = candidate;
+    const { ruleId, name, path, within, why, command, processes = [], project, kindId, smallest = SMALLEST } = candidate;
+    let { cost, review = false } = candidate;
     progress?.(`Checking ${name}...`);
-    const { bytes, newest, complete } = await measure(path, { signal });
+    const contents = inspector(path, kindId);
+    const { bytes, newest, complete } = await measure(path, { signal, onEntry: contents.visit });
     if (signal?.aborted || bytes < smallest) return;
     if (!complete) return skip(name, 'part of it could not be read', bytes);
+    const { keep, decide } = contents.result();
+    if (keep) return skip(name, keep, bytes);
     let changed = newest;
+    let projectNewest: number | undefined;
     if (project) {
-      const rest = await measure(project, { signal, ignore: new Set(KINDS.map(kind => kind.folder)) });
-      if (!rest.complete) return skip(name, 'part of its project could not be read', bytes);
-      changed = Math.max(newest, rest.newest);
+      if (commands.some(line => line.includes(`${project}/`))) return skip(name, 'its project is running', bytes);
+      projectNewest = await projectAge(project, signal);
+      if (projectNewest === Infinity) return skip(name, 'part of its project could not be read', bytes);
+      changed = Math.max(newest, projectNewest);
     }
-    if (!anyAge && now - changed < UNUSED_DAYS * DAY) return skip(name, `used recently (within ${UNUSED_DAYS} days)`, bytes);
+    if (now - changed < UNUSED_DAYS * DAY) return skip(name, `used recently (within ${UNUSED_DAYS} days)`, bytes);
+    if (project) {
+      const problem = await gitProblem(path);
+      if (problem) return skip(name, problem, bytes);
+    }
+    if (decide) {
+      review = true;
+      cost = `Contains ${decide}. ${cost}`;
+    }
     const action: Action = command ? { type: 'command', argv: command } : { type: trash ? 'trash' : 'delete' };
     const verdict = await check(path, { home, within, mounts });
     if (!verdict.ok) return skip(name, verdict.reason, bytes);
-    items.push({ ruleId, name, path, within, bytes, why, cost, action, identity: verdict.identity, newest, processes, selected: !review, review, upTo });
+    items.push({ ruleId, name, path, within, bytes, why, cost, action, identity: verdict.identity, newest, processes, selected: !review, review, project, projectNewest });
   }
 
-  const commands = await running();
   for (const rule of rules) {
     const location = join(home, rule.path);
     const info = await lstat(location).catch(() => undefined);
@@ -115,7 +132,7 @@ export async function plan(options: PlanOptions): Promise<Plan> {
     for (const path of paths) {
       await add({
         ruleId: rule.id, name: rule.items === 'whole' ? rule.name : `${rule.name}: ${basename(path)}`, path, within: location,
-        why: rule.why, cost: rule.cost, command, processes: rule.processes, review: rule.review, upTo: rule.toolDecides, anyAge: rule.toolDecides,
+        why: rule.why, cost: rule.cost, command, processes: rule.processes, review: rule.review,
       }).catch(() => skip(rule.name, 'it could not be checked'));
     }
   }
@@ -125,17 +142,17 @@ export async function plan(options: PlanOptions): Promise<Plan> {
   for (const path of leftovers) {
     await add({
       ruleId: 'app-leftovers', name: `Leftovers: ${basename(path)}`, path, within: dirname(path), review: true,
-      why: 'No app with this ID was found on this Mac', cost: 'Settings and data for that app, if you reinstall it',
+      why: 'No app with this ID was found on this Mac', cost: 'May include documents you made in that app; they cannot be recovered',
     }).catch(() => {});
   }
 
   const caches = join(home, 'Library/Caches');
   for (const path of await folders(caches)) {
     const claimed = rules.some(rule => inside(join(home, rule.path), path) || inside(path, join(home, rule.path)));
-    if (claimed || leftovers.has(path) || basename(path).startsWith('com.apple.')) continue;
+    if (claimed || leftovers.has(path) || basename(path).startsWith('com.apple.') || REAL_DATA.has(basename(path))) continue;
     await add({
       ruleId: 'app-caches', name: `App cache: ${basename(path)}`, path, within: caches, smallest: limits.cache, review: true,
-      why: 'Apps are meant to recreate anything stored here', cost: 'The app may be slower at first',
+      why: 'Apps usually recreate what they store here', cost: 'The app may be slower at first; some apps keep real data here, so check you know this one',
     }).catch(() => {});
   }
 
@@ -144,19 +161,16 @@ export async function plan(options: PlanOptions): Promise<Plan> {
   for (const { ruleId, name, path } of found.projects) {
     const project = dirname(path);
     const kind = KINDS.find(candidate => candidate.id === ruleId)!;
-    const tracked = await isTracked(path);
-    if (tracked) {
-      skip(`${name}: ${basename(project)}`, tracked);
-      continue;
-    }
-    const release = ruleId === 'gradle-build' ? await releaseApp(path) : undefined;
-    await add({ ruleId, name: `${name}: ${basename(project)}`, path, within: project, project, why: 'Rebuilt from the project beside it', cost: release ? `Contains a release app (${release}). ${kind.cost}` : kind.cost, review: Boolean(release) }).catch(() => {});
+    await add({
+      ruleId, kindId: ruleId, name: `${name}: ${basename(project)}`, path, within: project, project,
+      why: 'Rebuilt from the project beside it', cost: kind.cost,
+    }).catch(() => {});
   }
   for (const { ruleId, name, path } of found.files) {
     await add({
       ruleId, name: `${name}: ${basename(path)}`, path, within: dirname(path), review: true,
-      why: ruleId === 'installers' ? 'Not needed once the app is installed' : 'Not changed for 90 days or more',
-      cost: 'Check you do not need it; this cannot be rebuilt',
+      why: ruleId === 'installers' ? 'A disk image or installer, not changed for 14 days or more' : 'Not changed for 90 days or more',
+      cost: 'It may hold personal files; open it first, because it cannot be recovered',
     }).catch(() => {});
   }
   progress?.('');
@@ -167,29 +181,6 @@ export async function plan(options: PlanOptions): Promise<Plan> {
 
 /** The one kind of skip a person can fix right now. */
 const isBusy = (entry: { reason: string }): boolean => entry.reason.includes(' is running;');
-
-/** A folder someone committed is not just build output. Returns why it must stay. */
-async function isTracked(path: string): Promise<string | undefined> {
-  let root = dirname(path);
-  while (!(await access(join(root, '.git')).then(() => true, () => false))) {
-    if (root === dirname(root)) return undefined;
-    root = dirname(root);
-  }
-  try {
-    // fsmonitor is off because a repository's own settings could make it run a program.
-    const { stdout } = await promisify(execFile)('git', ['-c', 'core.fsmonitor=false', '-C', dirname(path), 'ls-files', '-z', '--', `./${basename(path)}`], { maxBuffer: 64_000_000 });
-    return stdout ? 'it contains files tracked by git' : undefined;
-  } catch {
-    return 'git could not confirm it is safe';
-  }
-}
-
-/** Finished release apps may be the only copy of what was shipped. */
-async function releaseApp(build: string): Promise<string | undefined> {
-  const files = await readdir(join(build, 'outputs'), { recursive: true }).catch(() => []);
-  const found = files.find(file => /release/i.test(file) && /\.(apk|aab)$/i.test(file));
-  return found && basename(found);
-}
 
 async function folders(path: string, files = false): Promise<string[]> {
   const entries = await readdir(path, { withFileTypes: true }).catch(() => []);

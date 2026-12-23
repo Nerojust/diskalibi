@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { lstat, realpath } from 'node:fs/promises';
+import { lstat, readdir, realpath } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { inside } from './history.ts';
@@ -23,18 +23,32 @@ const PERSONAL = ['Desktop', 'Documents', 'Downloads', 'Movies', 'Music'];
 const NEVER = [
   ...PRIVATE.filter(name => !PERSONAL.includes(name)),
   '.ssh', '.gnupg', '.aws', '.kube', 'Library/Keychains', 'Library/Photos', 'Library/Application Support/MobileSync',
-  'Music/Music', 'Movies/TV',
+  'Music/Music', 'Music/iTunes', 'Movies/TV',
 ];
 
 /** Removing something here would remove it from other devices, and perhaps other people. */
-const CLOUD = /^(dropbox|onedrive|google ?drive|icloud ?drive|box|box sync|nextcloud|owncloud|pcloud ?drive|mega|megasync|synology ?drive|sync|syncthing|tresorit|proton ?drive|seafile|yandex\.disk|creative cloud files)( .*)?$/i;
-export const isCloud = (folderInHome: string): boolean => CLOUD.test(folderInHome);
+const CLOUD = /^(dropbox|onedrive|google ?drive|my drive|icloud ?drive|nextcloud|owncloud|pcloud ?drive|synology ?drive|proton ?drive|yandex\.disk|creative cloud files|box sync|megasync)( .*)?$/i;
+/** Ordinary words, so these only count directly inside the home folder. */
+const CLOUD_IN_HOME = /^(box|mega|sync|syncthing|tresorit|seafile)( .*)?$/i;
+/** Files that sync programs leave at the top of a synced folder. */
+const CLOUD_MARKERS = new Set(['.stfolder', '.dropbox', '.dropbox.cache', '.sync', '.owncloudsync.log', '.nextcloudsync.log']);
 
-/** Documents that are folders underneath, and hold things nobody can rebuild. */
-const LIBRARY = /\.(photoslibrary|photolibrary|musiclibrary|tvlibrary|imovielibrary|fcpbundle|logicx|band|sparsebundle|lrdata|pvm|vmwarevm|utm)$/i;
+export const isCloud = (name: string, inHome: boolean): boolean => CLOUD.test(name) || (inHome && CLOUD_IN_HOME.test(name));
+export const hasCloudMarker = (names: string[]): boolean => names.some(name => CLOUD_MARKERS.has(name));
+
+async function isSynced(real: string, home: string): Promise<boolean> {
+  const parts = real.slice(home.length + 1).split('/');
+  if (parts.some((name, index) => isCloud(name, index === 0))) return true;
+  for (let at = dirname(real); at.length > home.length; at = dirname(at)) if (hasCloudMarker(await readdir(at))) return true;
+  return false;
+}
+
+/** Libraries and virtual disks: files or folders holding things nobody can rebuild. */
+const LIBRARY = /\.(photoslibrary|photolibrary|aplibrary|musiclibrary|tvlibrary|imovielibrary|fcpbundle|logicx|band|sparsebundle|sparseimage|lrdata|cocatalog|scriv|screenflow|dtbase2|pvm|vmwarevm|utm|vdi|vmdk|vhdx?|qcow2|hdd)$/i;
 
 /** Folders that Finder shows as one document or app. Removing a piece breaks the whole. */
-export const PACKAGE = /\.(app|photoslibrary|photolibrary|musiclibrary|tvlibrary|imovielibrary|fcpbundle|logicx|band|sparsebundle|lrdata|pvm|vmwarevm|utm|xcarchive|bundle|framework|rtfd|pages|numbers|key)$/i;
+const PACKAGE = /\.(app|xcarchive|bundle|framework|rtfd|pages|numbers|key)$/i;
+export const isPackage = (name: string): boolean => PACKAGE.test(name) || LIBRARY.test(name);
 
 export function parseMounts(text: string): string[] {
   return text.split('\n').filter(Boolean).map(line => {
@@ -73,9 +87,9 @@ async function decide(path: string, options: CheckOptions): Promise<Verdict> {
     const blocked = join(home, name);
     if (has(real, blocked) || has(blocked, real)) return no('it holds personal data');
   }
-  if (isCloud(real.slice(home.length + 1).split('/')[0]!)) return no('it is in a cloud-synced folder');
+  if (await isSynced(real, home)) return no('it is in a cloud-synced folder');
   if (LIBRARY.test(real)) return no('it is a library or virtual machine');
-  if (dirname(real).split('/').some(part => PACKAGE.test(part))) return no('it is part of an app or library');
+  if (dirname(real).split('/').some(isPackage)) return no('it is part of an app or library');
   for (const name of PERSONAL) {
     const personal = join(home, name);
     if (has(personal, real)) return no('it holds personal data');
