@@ -136,7 +136,7 @@ test('every command opens with the name and byline', async t => {
 
 test('the byline is dimmed only when colour is on', async t => {
   const { text } = await run(await tempHome(t), ['receipt'], { color: true });
-  assert.match(text, /\x1b\[2mby Nerojust\x1b\[0m/);
+  assert.match(text, /\x1b\[2mby Nerojust\x1b\[22m/);
 });
 
 test('says plainly that removal is permanent, and deletes for good', async t => {
@@ -214,4 +214,23 @@ test('scripts are never asked about access', async t => {
   const { home } = await withCaches(t);
   const ask = async () => assert.fail('asked');
   assert.equal((await run(home, ['clean', '--yes', '--rule', 'gradle'], { overrides: quiet, ask })).code, 0);
+});
+
+test('with the checklist, removal still needs a final y', async t => {
+  const { home, gradle, chrome } = await withCaches(t);
+  const pick: Io['pick'] = async items => { items.find(item => item.ruleId === 'chrome')!.selected = false; return true; };
+  let question = '';
+  await run(home, ['clean', '--all'], { overrides: quiet, pick, ask: async asked => { question = asked; return ''; } });
+  assert.match(question, /Permanently delete 1 item .*cannot be undone/s);
+  assert.equal(await exists(gradle), true);
+  await run(home, ['clean', '--all'], { overrides: quiet, pick, ask: async () => 'y' });
+  assert.equal(await exists(gradle), false);
+  assert.equal(await exists(chrome), true);
+});
+
+test('leaving the checklist removes nothing and asks nothing', async t => {
+  const { home, gradle } = await withCaches(t);
+  const { text } = await run(home, ['clean', '--all'], { overrides: quiet, pick: async () => false, ask: async () => assert.fail('asked') });
+  assert.match(text, /Nothing was removed/);
+  assert.equal(await exists(gradle), true);
 });

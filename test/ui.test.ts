@@ -1,0 +1,82 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { stripVTControlCharacters as plain } from 'node:util';
+import type { Item } from '../src/types.ts';
+import { bar, painter, press, renderPicker, type Picker } from '../src/ui.ts';
+
+const MB = 1_000_000;
+const item = (name: string, review = false, bytes = MB): Item => ({
+  ruleId: 'r', name, path: `/h/work/${name}`, within: '/h/work', bytes, why: 'Why', cost: 'Cost', action: { type: 'delete' },
+  identity: { dev: 1, ino: 1 }, newest: 0, processes: [], selected: !review, review, upTo: false,
+});
+const start = (items: Item[]): Picker => ({ items, cursor: 0, top: 0 });
+const many = () => [...Array.from({ length: 60 }, (_, i) => item(`build-${i}`)), ...Array.from({ length: 20 }, (_, i) => item(`maybe-${i}`, true))];
+const view = { home: '/h', rows: 24, columns: 80, paint: painter(false), trash: false };
+
+test('space changes only the highlighted item', () => {
+  const state = start([item('a'), item('b'), item('c', true)]);
+  press(state, 'down');
+  press(state, 'space');
+  assert.deepEqual(state.items.map(i => i.selected), [true, false, false]);
+  press(state, 'space');
+  assert.deepEqual(state.items.map(i => i.selected), [true, true, false]);
+});
+
+test('"a" never ticks something that needs a decision', () => {
+  const state = start([item('a'), item('b'), item('c', true)]);
+  press(state, 'a');
+  assert.deepEqual(state.items.map(i => i.selected), [false, false, false]);
+  press(state, 'a');
+  assert.deepEqual(state.items.map(i => i.selected), [true, true, false]);
+});
+
+test('"a" clears ticks everywhere, including ones you chose', () => {
+  const state = start([item('a'), item('c', true)]);
+  state.items[1]!.selected = true;
+  press(state, 'a');
+  assert.deepEqual(state.items.map(i => i.selected), [false, false]);
+});
+
+test('enter continues; q, escape and ctrl-c cancel; other keys do nothing', () => {
+  const state = start([item('a')]);
+  assert.equal(press(state, 'return'), 'continue');
+  for (const key of ['q', 'escape', 'ctrl-c']) assert.equal(press(state, key), 'cancel');
+  for (const key of ['y', 'x', 'up', 'down', '']) assert.equal(press(state, key), undefined);
+  assert.equal(state.cursor, 0);
+  assert.equal(state.items[0]!.selected, true);
+});
+
+test('always fits the window and shows the highlighted item', () => {
+  for (const [rows, columns] of [[24, 80], [12, 40], [50, 200]] as const) {
+    const state = start(many());
+    for (let i = 0; i < 80; i++) {
+      const lines = renderPicker(state, { ...view, rows, columns }).map(plain);
+      assert.ok(lines.length <= rows, `${lines.length} lines in ${rows}`);
+      for (const line of lines) assert.ok([...line].length <= columns, `${line.length}: ${line}`);
+      const highlighted = lines.find(line => line.startsWith('›'));
+      assert.ok(highlighted?.includes(state.items[state.cursor]!.name), `item ${i}`);
+      press(state, 'down');
+    }
+    assert.equal(state.cursor, 79);
+  }
+});
+
+test('shows where the highlighted item is, what it costs, and that removal is permanent', () => {
+  const text = renderPicker(start([item('a')]), view).join('\n');
+  assert.match(text, /~\/work\/a/);
+  assert.match(text, /Cost/);
+  assert.match(text, /permanently/i);
+  assert.match(renderPicker(start([item('a')]), { ...view, trash: true }).join('\n'), /Trash/);
+});
+
+test('file names cannot control the terminal', () => {
+  assert.ok(!renderPicker(start([item('a\x1b[2Jb\nc')]), view).join('').includes('\x1b'));
+});
+
+test('bars and colour', () => {
+  assert.equal(bar(0.5, 10), '█████░░░░░');
+  assert.equal(bar(7, 4), '████');
+  assert.equal(bar(NaN, 4), '░░░░');
+  assert.equal(painter(false).bold('x'), 'x');
+  assert.equal(painter(true).bold('x'), '\x1b[1mx\x1b[22m');
+});

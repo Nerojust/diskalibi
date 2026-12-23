@@ -7,12 +7,15 @@ import { KINDS } from './projects.ts';
 import { RULES } from './rules.ts';
 import { scan } from './scan.ts';
 import type { Growth, Item, Plan, Receipt } from './types.ts';
+import { bar, clear, count, painter, size, total } from './ui.ts';
 
 export type Io = {
   home: string;
   out: (line: string) => void;
   /** Missing when nobody is at the keyboard. */
   ask?: (question: string) => Promise<string>;
+  /** Full-screen checklist. Changes `selected`; false means the person left. */
+  pick?: (items: Item[], trash: boolean) => Promise<boolean>;
   progress?: (text: string) => void;
   signal?: AbortSignal;
   color?: boolean;
@@ -37,12 +40,8 @@ const RULE_IDS = [...new Set([...RULES, ...KINDS].map(rule => rule.id).concat(RE
 
 const DAY = 86_400_000;
 
-export const size = (bytes: number): string =>
-  Math.abs(bytes) >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;
-
 const date = (time: number): string => new Date(time).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 
-/** File names can contain terminal control codes; never print them raw. */
 export function show(path: string, home: string): string {
   const short = inside(path, home) ? `~${path.slice(home.length)}` : path;
   return clear(short);
@@ -62,8 +61,9 @@ export async function main(argv: string[], given: Io): Promise<number> {
     return 2;
   }
   const { values, positionals } = parsed;
-  io.out('diskalibi: every file needs an alibi');
-  io.out(io.color ? '\x1b[2mby Nerojust\x1b[0m\n' : 'by Nerojust\n');
+  const paint = painter(io.color ?? false);
+  io.out(`${paint.bold('diskalibi')}: every file needs an alibi`);
+  io.out(`${paint.dim('by Nerojust')}\n`);
   if (values.help) {
     io.out(HELP + RULE_IDS.join(', '));
     return 0;
@@ -110,12 +110,12 @@ async function clean({ all, yes, trash, only }: { all: boolean; yes: boolean; tr
     all = isYes(await io.ask(`Also search ${PERSONAL}? macOS may ask you to allow it. (y/N) `));
   }
   const found = await plan({ home: io.home, all, trash, signal: io.signal, progress: io.progress, ...io.overrides?.plan });
-  if (io.signal?.aborted) {
-    io.out('Stopped. Nothing was removed.');
-    return 130;
-  }
+  if (io.signal?.aborted) return stopped(io);
+  const paint = painter(io.color ?? false);
   const items = only.length ? found.items.filter(item => only.includes(item.ruleId)) : found.items;
-  printPlan(items, found.skipped, io);
+  const picking = Boolean(!yes && io.pick && io.ask && items.length);
+  if (picking) printSkipped(found.skipped, 5, io);
+  else printPlan(items, found.skipped, io);
   if (!all) io.out(`\n${PERSONAL} were not searched. Add --all to include them.`);
   else io.out('\nIf iCloud syncs your Desktop and Documents, removing items there removes them from your other devices too.');
   if (found.blocked.length) {
@@ -132,26 +132,32 @@ async function clean({ all, yes, trash, only }: { all: boolean; yes: boolean; tr
       io.out('\nNothing was removed. Run this in a terminal to choose, or use --yes with --rule.');
       return 2;
     }
-    for (;;) {
+    const confirm = () => {
       const ticked = items.filter(item => item.selected);
-      const count = `${ticked.length} ${ticked.length === 1 ? 'item' : 'items'}`;
-      const answer = (await io.ask(`\nNothing has been removed yet. Type a number to tick or untick an item.\n${trash ? `Move ${count} (${size(total(ticked))}) to the Trash?` : `Permanently delete ${count} (${size(total(ticked))})? This cannot be undone.`} (y/N) `)).trim().toLowerCase();
-      if (io.signal?.aborted) {
-        io.out('Stopped. Nothing was removed.');
-        return 130;
+      const what = `${count(ticked)} (${size(total(ticked))})`;
+      return trash ? `Move ${what} to the Trash? (y/N) ` : `${paint.red(paint.bold(`Permanently delete ${what}?`))} This cannot be undone. (y/N) `;
+    };
+    if (picking) {
+      const go = await io.pick!(items, trash);
+      if (io.signal?.aborted) return stopped(io);
+      if (!go) {
+        io.out('\nNothing was removed.');
+        return 0;
       }
-      const item = /^\d+$/.test(answer) ? items[Number(answer) - 1] : undefined;
-      if (item) {
-        item.selected = !item.selected;
-        io.out(line(item, Number(answer) - 1));
-      } else if (/^\d+$/.test(answer)) {
-        io.out(`There is no item ${answer}.`);
-      } else if (isYes(answer)) {
-        break;
-      } else {
+      printChosen(items.filter(item => item.selected), io);
+    }
+    while (items.some(item => item.selected) || !picking) {
+      const hint = picking ? '\n' : '\nNothing has been removed yet. Type a number to tick or untick an item.\n';
+      const answer = (await io.ask(hint + confirm())).trim();
+      if (io.signal?.aborted) return stopped(io);
+      if (isYes(answer)) break;
+      if (picking || !/^\d+$/.test(answer)) {
         io.out('Nothing was removed.');
         return 0;
       }
+      const item = items[Number(answer) - 1];
+      if (item) item.selected = !item.selected;
+      io.out(item ? line(item, Number(answer) - 1) : `There is no item ${answer}.`);
     }
   }
   const chosen = items.filter(item => item.selected);
@@ -166,9 +172,19 @@ async function clean({ all, yes, trash, only }: { all: boolean; yes: boolean; tr
   return receipt.outcomes.some(outcome => outcome.result === 'failed') ? 1 : 0;
 }
 
-const total = (items: Item[]): number => items.reduce((sum, item) => sum + item.bytes, 0);
+function stopped(io: Io): number {
+  io.out('Stopped. Nothing was removed.');
+  return 130;
+}
 
-const clear = (text: string): string => text.replace(/\p{Cc}|\p{Cf}/gu, '?');
+/** A last look at the choice, largest first, before the final question. */
+function printChosen(items: Item[], io: Io): void {
+  const paint = painter(io.color ?? false);
+  if (items.length) io.out(`\n${paint.bold('You chose')}`);
+  const shown = [...items].sort((a, b) => Number(b.review) - Number(a.review) || b.bytes - a.bytes).slice(0, 12);
+  for (const item of shown) io.out(`  ${size(item.bytes).padStart(8)}  ${show(item.path, io.home)}${item.review ? paint.yellow('  needs your decision') : ''}`);
+  if (items.length > shown.length) io.out(paint.dim(`  ...and ${items.length - shown.length} more`));
+}
 
 function line(item: Item, index: number): string {
   const amount = `${item.upTo ? 'up to ' : ''}${size(item.bytes)}`;
@@ -186,18 +202,24 @@ function printPlan(items: Item[], skipped: Plan['skipped'], io: Io): void {
   safe.forEach(print);
   if (review.length) io.out(`${safe.length ? '\n' : ''}Needs your decision (${size(total(review))})`);
   review.forEach(print);
-  if (skipped.length) io.out('\nLeft alone');
-  for (const { name, reason, bytes } of skipped.slice(0, 15)) io.out(`  ${(bytes ? size(bytes) : '').padEnd(10)} ${clear(name)}: ${clear(reason)}`);
-  if (skipped.length > 15) io.out(`  ...and ${skipped.length - 15} more`);
+  printSkipped(skipped, 15, io);
+}
+
+function printSkipped(skipped: Plan['skipped'], most: number, io: Io): void {
+  const paint = painter(io.color ?? false);
+  if (skipped.length) io.out(`\n${paint.bold('Left alone')}`);
+  for (const { name, reason, bytes } of skipped.slice(0, most)) io.out(`  ${(bytes ? size(bytes) : '').padStart(8)}  ${clear(name)}: ${paint.dim(clear(reason))}`);
+  if (skipped.length > most) io.out(paint.dim(`  ...and ${skipped.length - most} more`));
 }
 
 function printReceipt(receipt: Receipt, io: Io): void {
-  io.out(`Receipt, ${new Date(receipt.at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}`);
-  io.out(`  Expected ${size(receipt.expected)}, measured ${size(Math.max(0, receipt.freed))} freed now`);
+  const paint = painter(io.color ?? false);
+  io.out(paint.bold(`Receipt, ${new Date(receipt.at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}`));
+  io.out(paint.green(`  Expected ${size(receipt.expected)}, measured ${size(Math.max(0, receipt.freed))} freed now`));
   if (receipt.inTrash) io.out(`  ${size(receipt.inTrash)} more when you empty the Trash`);
   for (const note of receipt.notes) io.out(`  ${note}`);
   for (const { result, path, reason } of receipt.outcomes) {
-    if (result === 'failed' || result === 'skipped') io.out(`  ${result === 'failed' ? 'Could not remove' : 'Left alone'}: ${show(path, io.home)} (${clear(reason ?? 'unknown reason')})`);
+    if (result === 'failed' || result === 'skipped') io.out(`  ${result === 'failed' ? paint.red('Could not remove') : paint.yellow('Left alone')}: ${show(path, io.home)} (${clear(reason ?? 'unknown reason')})`);
   }
 }
 
@@ -209,32 +231,36 @@ async function why(all: boolean, io: Io): Promise<number> {
     onProgress: files => io.progress?.(`Scanning... ${files.toLocaleString('en')} files`),
   });
   io.progress?.('');
-  io.out(`Free: ${size(now.free)} of ${size(now.total)}`);
+  const paint = painter(io.color ?? false);
+  const used = 1 - now.free / now.total;
+  const tone = used > 0.9 ? paint.red : used > 0.75 ? paint.yellow : paint.green;
+  io.out(`${paint.bold(`Free: ${size(now.free)}`)} of ${size(now.total)}  ${tone(bar(used, 24))} ${Math.round(used * 100)}% full`);
 
   const list = (growth: Growth[]) => {
     if (!growth.length) io.out('  Nothing grew by 100 MB or more');
-    for (const { path, bytes } of growth.slice(0, 10)) io.out(`  +${size(bytes).padEnd(9)} ${show(path, now.root)}`);
+    for (const { path, bytes } of growth.slice(0, 10)) io.out(`  ${paint.yellow(`+${size(bytes)}`.padStart(9))}  ${show(path, now.root)}`);
   };
   const baseline = pickBaseline(history, now.takenAt);
   if (!now.complete) {
     io.out('Scan stopped early, so these results are incomplete.');
   } else if (baseline) {
-    io.out(`\nGrew since ${date(baseline.takenAt)}`);
+    io.out(`\n${paint.bold(`Grew since ${date(baseline.takenAt)}`)}`);
     list(compare(baseline, now));
   }
   if (!baseline || now.takenAt - baseline.takenAt < DAY) {
-    io.out('\nAdded in the last 7 days (estimate, from file creation dates)');
+    io.out(`\n${paint.bold('Added in the last 7 days')} ${paint.dim('(estimate, from file creation dates)')}`);
     list(estimateGrowth(now));
   }
 
-  io.out('\nBiggest folders');
-  for (const [path, bytes] of biggest(now.folders, now.root)) io.out(`  ${size(bytes).padEnd(10)} ${show(path, now.root)}`);
+  io.out(`\n${paint.bold('Biggest folders')}`);
+  const top = biggest(now.folders, now.root);
+  for (const [path, bytes] of top) io.out(`  ${size(bytes).padStart(9)}  ${paint.cyan(bar(bytes / top[0]![1], 12))}  ${show(path, now.root)}`);
 
   const missed = Math.max(0, now.total - now.free - (now.folders[now.root]?.bytes ?? 0));
   const priv = now.skipped.some(skip => skip.reason === 'private');
   io.out(`\nNot examined: ${size(missed)} (system files, folders without permission${priv ? ', private folders: add --all to include them' : ''})`);
   if (now.skipped.some(skip => skip.reason === 'permission')) io.out('To see more, give your terminal app Full Disk Access in System Settings > Privacy & Security.');
-  io.out('See what you can remove: diskalibi clean');
+  io.out(`\nSee what you can remove: ${paint.bold('diskalibi clean')}`);
 
   if (!now.complete) return 130;
   await saveScan(dir, now);

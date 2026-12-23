@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { createInterface } from 'node:readline/promises';
 import { promisify } from 'node:util';
 import { main } from './cli.ts';
+import { pick } from './picker.ts';
 
 const stop = new AbortController();
 // Stays installed, so pressing again cannot kill a removal halfway.
@@ -25,6 +26,8 @@ async function ask(question: string): Promise<string> {
   }
 }
 
+const color = process.stdout.isTTY && !process.env.NO_COLOR;
+
 process.exitCode = await main(process.argv.slice(2), {
   home: homedir(),
   out: line => console.log(line),
@@ -34,5 +37,6 @@ process.exitCode = await main(process.argv.slice(2), {
     await promisify(execFile)('/usr/bin/open', ['x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles']);
   },
   signal: stop.signal,
-  color: process.stdout.isTTY && !process.env.NO_COLOR,
+  color,
+  pick: interactive ? (items, trash) => pick(items, { home: homedir(), color, trash, signal: stop.signal, stop: () => stop.abort() }) : undefined,
 });
