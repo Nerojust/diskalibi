@@ -19,3 +19,5 @@ export type Scan = {
   /** False when the scan was interrupted. */
   complete: boolean;
 };
+
+export type Growth = { path: string; bytes: number; estimated: boolean };

@@ -1,0 +1,82 @@
+import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { dirname, join, sep } from 'node:path';
+import type { Folder, Growth, Scan } from './types.ts';
+
+const DAY = 86_400_000;
+const KEEP = 30;
+const WORTH_REPORTING = 100_000_000;
+
+export const dataDir = (home: string): string => join(home, 'Library/Application Support/diskalibi');
+
+/** One scan is kept per day, so 30 files cover 30 days however often it runs. */
+export async function saveScan(dir: string, scan: Scan): Promise<void> {
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const file = join(dir, `${new Date(scan.takenAt).toISOString().slice(0, 10)}.json`);
+  await writeFile(`${file}.tmp`, JSON.stringify(scan), { mode: 0o600 });
+  await rename(`${file}.tmp`, file);
+  const names = (await readdir(dir)).filter(name => name.endsWith('.json')).sort();
+  await Promise.all(names.slice(0, -KEEP).map(name => rm(join(dir, name))));
+}
+
+export async function loadScans(dir: string): Promise<Scan[]> {
+  const names = await readdir(dir).catch(() => []);
+  const scans = await Promise.all(names.filter(name => name.endsWith('.json')).map(async name => {
+    try {
+      const scan = JSON.parse(await readFile(join(dir, name), 'utf8')) as Scan;
+      const valid = scan.version === 1 && typeof scan.takenAt === 'number' && scan.folders && Array.isArray(scan.skipped);
+      return valid ? scan : undefined;
+    } catch {
+      return undefined;
+    }
+  }));
+  return scans.filter(scan => scan !== undefined);
+}
+
+export function pickBaseline(scans: Scan[], now: number): Scan | undefined {
+  const distance = (scan: Scan) => Math.abs(now - scan.takenAt - 7 * DAY);
+  return scans.reduce<Scan | undefined>((best, scan) => (!best || distance(scan) < distance(best) ? scan : best), undefined);
+}
+
+export function compare(before: Scan, after: Scan): Growth[] {
+  const unseen = new Set(before.skipped.map(skip => skip.path));
+  const wasUnseen = (path: string): boolean => {
+    for (let at = path; at !== dirname(at); at = dirname(at)) if (unseen.has(at)) return true;
+    return false;
+  };
+  return causes(after, (path, folder) => {
+    const old = before.folders[path];
+    if (old) return old.complete ? folder.bytes - old.bytes : 0;
+    return wasUnseen(path) ? 0 : folder.bytes;
+  }, false);
+}
+
+export const estimateGrowth = (scan: Scan): Growth[] => causes(scan, (_, folder) => folder.recentBytes, true);
+
+/** Names the deepest folder that explains most of each increase. */
+function causes(scan: Scan, grew: (path: string, folder: Folder) => number, estimated: boolean): Growth[] {
+  const growth = new Map<string, number>();
+  for (const [path, folder] of Object.entries(scan.folders)) {
+    // "Your home folder grew" helps nobody, so start one level down.
+    if (!folder.complete || path === scan.root || path === join(scan.root, 'Library')) continue;
+    const bytes = grew(path, folder);
+    if (bytes >= WORTH_REPORTING) growth.set(path, bytes);
+  }
+  const children = new Map<string, string[]>();
+  const tops: string[] = [];
+  for (const path of growth.keys()) {
+    const parent = dirname(path);
+    if (growth.has(parent)) children.set(parent, [...(children.get(parent) ?? []), path]);
+    else tops.push(path);
+  }
+  return tops.map(top => {
+    let path = top;
+    for (;;) {
+      const main = children.get(path)?.find(child => growth.get(child)! >= 0.8 * growth.get(path)!);
+      if (!main) return { path, bytes: growth.get(path)!, estimated };
+      path = main;
+    }
+  }).sort((a, b) => b.bytes - a.bytes);
+}
+
+/** True when `path` is `parent` or sits inside it. */
+export const inside = (path: string, parent: string): boolean => path === parent || path.startsWith(parent.endsWith(sep) ? parent : parent + sep);
