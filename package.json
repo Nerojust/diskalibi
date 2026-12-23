@@ -1,6 +1,6 @@
 {
   "name": "diskalibi",
-  "version": "0.2.0-next.1",
+  "version": "0.3.0-next.1",
   "description": "Explains what filled your disk, removes what is safe, and proves what was freed.",
   "license": "Apache-2.0",
   "author": "Nerojust",
