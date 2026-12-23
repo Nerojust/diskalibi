@@ -1,5 +1,5 @@
-import { readdir } from 'node:fs/promises';
-import { isAbsolute, resolve, win32 } from 'node:path';
+import { readdir, realpath } from 'node:fs/promises';
+import { isAbsolute, win32 } from 'node:path';
 import { inside } from './history.ts';
 import type { Platform } from './platform.ts';
 
@@ -14,9 +14,13 @@ const PERSONAL = ['Desktop', 'Documents', 'Downloads', 'Music', 'Pictures', 'Vid
 /** Personal folders, however they are capitalised, and every OneDrive folder. Relative to home. */
 export async function cloudAndPersonal(home: string, env: Record<string, string | undefined> = process.env): Promise<string[]> {
   const personal = new Set(PERSONAL.map(name => name.toLowerCase()));
-  const names = new Set((await readdir(home).catch(() => [])).filter(name => personal.has(name.toLowerCase()) || /^onedrive( - .*)?$/i.test(name)));
+  const all = await readdir(home).catch((): string[] => []);
+  const cloud = all.filter(name => /^onedrive( - .*)?$/i.test(name));
+  // Shared company folders sit beside "OneDrive - Company", in one called just "Company".
+  for (const name of cloud) personal.add(name.replace(/^onedrive( - )?/i, '').toLowerCase());
+  const names = new Set([...cloud, ...all.filter(name => personal.has(name.toLowerCase()))]);
   for (const name of ['OneDrive', 'OneDriveConsumer', 'OneDriveCommercial']) {
-    const path = env[name] && isAbsolute(env[name]) ? resolve(env[name]) : home;
+    const path = env[name] && isAbsolute(env[name]) ? await realpath(env[name]).catch(() => home) : home;
     if (path !== home && inside(path, home)) names.add(path.slice(home.length + 1));
   }
   return [...names];

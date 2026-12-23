@@ -15,7 +15,7 @@ npm install -g diskalibi
 ```
 Just want a quick look? `npx diskalibi` runs it without installing.
 
-**On Windows**, only the report works so far: `diskalibi` shows what grew and what's biggest. `diskalibi clean` isn't ready there and removes nothing.
+**On Windows**, only the report works so far: `diskalibi` shows what grew and what's biggest. `diskalibi clean` isn't ready there and removes nothing. If PowerShell refuses to start it, use Command Prompt or type `diskalibi.cmd`.
 
 On a Mac or Linux, don't use `sudo` to run it. It refuses, because as administrator it could reach files that aren't yours.
 
@@ -42,6 +42,24 @@ On a Mac or Linux, don't use `sudo` to run it. It refuses, because as administra
 ## The usual suspects
 - **Can be rebuilt:** `node_modules` (of course), other build folders, and caches from Gradle, npm, Yarn, CocoaPods, Homebrew, Xcode and Chrome.
 - **Needs your decision:** old installers, big files you haven't touched in 90 days, unused app caches, Xcode archives and device files, and leftovers from apps you removed. `a` never picks these, so you choose them one by one.
+
+## What works where
+| | Mac | Linux | Windows |
+|---|---|---|---|
+| See what grew and what's biggest | Yes | Yes | Yes |
+| Clean: choose, confirm, delete | Yes | Yes | Not yet |
+| Move to the Trash instead | Yes | If the computer has `gio` | Not yet |
+| Receipt of the space really freed | Yes | Yes | Not yet |
+| Clean from a script | Yes | Yes | Not yet |
+
+| Cleaning can offer | Mac | Linux |
+|---|---|---|
+| Build folders: `node_modules`, Pods, Rust, Gradle, Next.js, Dart | Yes | Yes |
+| Gradle, npm, Yarn, Homebrew and Chrome caches | Yes | Yes |
+| CocoaPods cache and Xcode build data | Yes | No |
+| Xcode device files and archives | You decide | No |
+| Other app caches, old installers, big old files | You decide | You decide |
+| Leftovers from removed apps | You decide | No |
 
 ## Will it eat my homework?
 It tries very hard not to.
@@ -70,7 +88,7 @@ It tries very hard not to.
   - An open Toolbox or Distrobox container uses your whole home folder, so close it first. A container that has the whole disk (`/`) is ignored.
   - Files an administrator locked with `chattr +i` aren't noticed. Removing a folder that holds one could stop halfway, and the receipt would say so.
   - On Windows (WSL), Linux gets the space back, but Windows doesn't get it automatically.
-- **On Windows:** Desktop, Documents, OneDrive and other personal folders are left out until you add `--all`. OneDrive files that exist only online should count as taking no space, and diskalibi never opens your files, so it doesn't download them. Other drives aren't searched.
+- **On Windows:** Desktop, Documents, OneDrive and other personal folders are left out until you add `--all`. A shared company folder is recognised only if you also have that company's OneDrive. diskalibi never opens your files, so files that exist only online should stay there and count as taking no space. That hasn't been tried on a real PC with OneDrive yet, only on test computers without it. Other drives aren't searched.
 - **The first run is a guess.** It has no history yet, so it estimates growth from file dates.
 - **Caches you moved somewhere unusual** won't be found.
 - **`npx` uses npm's cache**, so that cache is skipped when you run it that way. Install it to clean that one too.
@@ -87,12 +105,13 @@ Exit codes: `0` finished, `1` something went wrong or couldn't be removed, `2` n
 
 ## For your own code
 ```ts
+import { homedir } from 'node:os';
 import { plan, execute } from 'diskalibi';
-const { items } = await plan({ home: process.env.HOME! });
+const { items } = await plan({ home: homedir() });
 const chosen = items.filter(item => item.ruleId === 'gradle' && !item.review).map(item => ({ ...item, selected: true }));
-const receipt = await execute(chosen, { home: process.env.HOME! });
+const receipt = await execute(chosen, { home: homedir() });
 ```
-This really deletes things, without asking. Only give `execute` items that came from `plan`.
+This really deletes things, without asking. Only give `execute` items that came from `plan`. On Windows, `plan` finds nothing and `execute` refuses. `scan`, `saveScan`, `loadScans` and `compare` work on all three systems.
 
 ## Something wrong?
 Open an [issue](https://github.com/Nerojust/diskalibi/issues) and include what `diskalibi --version` says. For a security problem, see [SECURITY.md](https://github.com/Nerojust/diskalibi/blob/main/SECURITY.md) instead.

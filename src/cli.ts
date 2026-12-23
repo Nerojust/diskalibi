@@ -41,8 +41,11 @@ const HELP = `  diskalibi            Show what grew and what is biggest
 Rules: `;
 
 /** Said before anything else, because older versions fail in confusing ways. */
-export function nodeProblem(version: string): string | undefined {
+export function nodeProblem(version: string, system: string = process.platform, uv = process.versions.uv): string | undefined {
   const [major = 0, minor = 0] = version.split('.').map(Number);
+  // Some versions misread which disk a folder is on, which could hide OneDrive folders: https://github.com/libuv/libuv/pull/4696
+  const [uvMajor = 0, uvMinor = 0] = uv.split('.').map(Number);
+  if (system === 'win32' && major > 22 && uvMajor === 1 && uvMinor < 51) return `Node ${version} can miss folders on Windows. Get 24.2 or newer from https://nodejs.org`;
   return major > 22 || (major === 22 && minor >= 18) ? undefined : `diskalibi needs Node 22.18 or newer, and this is ${version}. Get a newer one from https://nodejs.org`;
 }
 
@@ -108,7 +111,7 @@ export async function main(argv: string[], given: Io): Promise<number> {
     return 2;
   }
   if (command !== 'clean' && (values.yes || values.rule || values.trash)) {
-    io.out('--yes, --rule and --trash only work with: diskalibi clean');
+    io.out(platform.cleans ? '--yes, --rule and --trash only work with: diskalibi clean' : NOT_READY);
     return 2;
   }
   if (command === 'receipt') {

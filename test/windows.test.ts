@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { access, symlink } from 'node:fs/promises';
+import fs, { access, link, rm, symlink } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { main, type Io } from '../src/cli.ts';
+import { main, nodeProblem, type Io } from '../src/cli.ts';
 import { execute } from '../src/execute.ts';
 import { check } from '../src/guard.ts';
 import { linux, mac, thisPlatform } from '../src/platform.ts';
@@ -180,4 +181,75 @@ test('names the app behind the size, not all of AppData', async t => {
   const { text } = await say(home, []);
   for (const name of ['Local/One', 'Local/Two', 'Roaming/Three']) assert.equal(text.split(`${join('~/AppData', name)}\n`).length, 3, `${name}, as grown and as big`);
   assert.doesNotMatch(text, /AppData([\\/](Local|Roaming))?\n/);
+});
+
+test('asks for a newer Node where OneDrive folders could go missing', () => {
+  assert.match(nodeProblem('24.0.0', 'win32', '1.50.0')!, /24\.2/);
+  assert.match(nodeProblem('23.6.1', 'win32', '1.49.2')!, /24\.2/);
+  assert.equal(nodeProblem('24.2.0', 'win32', '1.51.0'), undefined);
+  assert.equal(nodeProblem('24.0.0', 'darwin', '1.50.0'), undefined);
+});
+
+test('synced company folders are left out, and OneDrive is found however its path is written', async t => {
+  const home = await tempHome(t);
+  for (const name of ['OneDrive - Acme Ltd', 'Acme Ltd', 'Moved', 'code']) await put(join(home, name, 'a'), 10);
+  await symlink(home, `${home}-link`, 'junction');
+  t.after(() => rm(`${home}-link`));
+  assert.deepEqual((await cloudAndPersonal(home, { OneDrive: join(`${home}-link`, 'Moved') })).sort(), ['Acme Ltd', 'Moved', 'OneDrive - Acme Ltd']);
+});
+
+test('the real Windows settings are the ones in use', async t => {
+  const home = await tempHome(t);
+  await put(join(home, 'Cloud/a'), 10);
+  const before = process.env.OneDrive;
+  process.env.OneDrive = join(home, 'Cloud');
+  t.after(() => { if (before === undefined) delete process.env.OneDrive; else process.env.OneDrive = before; });
+  assert.deepEqual((await scan({ home, platform: real })).skipped, [{ path: join(home, 'Cloud'), reason: 'private' }]);
+  assert.match(real.dataDir('C:\\Users\\ann'), /^[A-Z]:\\.*\\diskalibi$/i);
+});
+
+test('flags for cleaning do not point to a command that is not ready', async t => {
+  for (const flag of [['--trash'], ['--yes'], ['--rule', 'npm']]) {
+    const { code, text } = await say(await tempHome(t), flag);
+    assert.equal(code, 2);
+    assert.match(text, /not ready on Windows/);
+    assert.doesNotMatch(text, /diskalibi clean/);
+  }
+});
+
+/** Runs with some of Node's file functions replaced, as if on a disk that answers differently. */
+async function pretending(changes: Partial<typeof fs>, work: () => Promise<void>) {
+  const before = Object.fromEntries(Object.keys(changes).map(name => [name, fs[name as 'lstat']]));
+  Object.assign(fs, changes);
+  syncBuiltinESMExports();
+  await work().finally(() => { Object.assign(fs, before); syncBuiltinESMExports(); });
+}
+
+test('a scan looks inside folders that appear as links', async t => {
+  const home = await tempHome(t);
+  await put(join(home, 'cloud/a'), 2 * MB);
+  const { readdir } = fs;
+  const asLinks = async (path: string, options: object) => {
+    const entries = await readdir(path, options as { withFileTypes: true });
+    if (path === home) for (const entry of entries) Object.assign(entry, { isDirectory: () => false, isSymbolicLink: () => true });
+    return entries;
+  };
+  await pretending({ readdir: asLinks as unknown as typeof readdir }, async () => assert.ok(await bytesOf(home) >= 2 * MB));
+});
+
+test('a scan counts different files that have the same rounded number', async t => {
+  const home = await tempHome(t);
+  for (const name of ['a', 'b']) {
+    await put(join(home, name), 2 * MB);
+    await link(join(home, name), join(home, `${name}2`));
+  }
+  const { lstat } = fs;
+  const rounded = async (path: string, options?: { bigint?: boolean }) => {
+    const info = await lstat(path, options as object);
+    return options?.bigint || !info.isFile() ? info : Object.assign(info, { ino: 2 ** 60 });
+  };
+  await pretending({ lstat: rounded as unknown as typeof lstat }, async () => {
+    const bytes = await bytesOf(home);
+    assert.ok(bytes >= 4 * MB && bytes < 5 * MB, String(bytes));
+  });
 });
