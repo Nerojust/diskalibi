@@ -12,7 +12,7 @@ export async function saveScan(dir: string, scan: Scan): Promise<void> {
   const file = join(dir, `${new Date(scan.takenAt).toISOString().slice(0, 10)}.json`);
   await writeFile(`${file}.tmp`, JSON.stringify(scan), { mode: 0o600 });
   await rename(`${file}.tmp`, file);
-  const names = (await readdir(dir)).filter(name => name.endsWith('.json')).sort();
+  const names = (await readdir(dir)).filter(name => /^\d{4}-\d\d-\d\d\.json$/.test(name)).sort();
   await Promise.all(names.slice(0, -KEEP).map(name => rm(join(dir, name))));
 }
 
