@@ -80,7 +80,7 @@ export function inspector(root: string, kindId?: string) {
     if (kindId === 'node-modules' || kindId === 'pods') {
       // Packages ship example keys and settings, so only look outside them.
       const loose = parts.length === 1 || (kindId === 'node-modules' && parts[0]!.startsWith('.') && !MANAGED.has(parts[0]!));
-      if (kindId === 'node-modules' && loose && !isFolder && !name.startsWith('.')) strange ??= `${name}, which no package put there`;
+      if (kindId === 'node-modules' && parts.length === 1 && !isFolder && !name.startsWith('.')) strange ??= `${name}, which no package put there`;
       if (loose && (PRIVATE_FILE.test(name) || EXPORT.test(name) || FINISHED.test(name))) secret ??= `a file that no package put there (${name})`;
       return;
     }

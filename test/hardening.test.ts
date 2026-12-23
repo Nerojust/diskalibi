@@ -167,3 +167,11 @@ test('Xcode test results need a decision', async t => {
   const [one] = (await make(home)).items;
   assert.equal(one!.review, true);
 });
+
+test('a loose file directly in node_modules needs a decision', async t => {
+  const home = await tempHome(t);
+  await inGit(home);
+  await put(join(home, 'app/node_modules/notes.md'), 2 * MB);
+  for (const file of ['package.json', 'yarn.lock']) await put(join(home, 'app', file), 10);
+  assert.match((await make(home)).items[0]!.cost, /notes\.md, which no package/);
+});

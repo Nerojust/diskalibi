@@ -428,7 +428,7 @@ test('private files placed in node_modules or Pods outside a package need a deci
 test('example files that packages and package managers ship are not flagged', async t => {
   const home = await tempHome(t);
   await inGit(home);
-  await nodeProject(home, 'app', 'psl/.env', '@scope/lib/test/key.pem', '.pnpm/x@1/node_modules/x/a.pem', '.cache/tool/cache.db', '.bin/tool');
+  await nodeProject(home, 'app', 'psl/.env', '@scope/lib/test/key.pem', '.pnpm/x@1/node_modules/x/a.pem', '.cache/tool/cache.db', '.bin/tool', '.prisma/client/default.d.ts', '.tool-cache/00938a6b');
   const { items } = await make(home);
   assert.deepEqual(items.map(item => item.review), [false]);
 });
