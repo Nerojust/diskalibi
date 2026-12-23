@@ -110,7 +110,8 @@ export function renderPicker(state: Picker, view: View): string[] {
   const footer = [
     rule,
     `  ${fit(path, columns - 2, 'end')}`,
-    `  ${paint.dim(fit(current ? `${current.why}. ${current.cost}.` : '', columns - 2))}`,
+    `  ${paint.dim(fit(current ? `${current.why}.` : '', columns - 2))}`,
+    `  ${(current?.review ? paint.yellow : paint.dim)(fit(current ? `${current.cost}.` : '', columns - 2))}`,
     rule,
     `  ${paint.bold(fit(`${count(chosen)} selected, ${size(total(chosen))}, ${trash ? 'to move to the Trash' : 'to delete permanently'}`, columns - 2))}`,
     `  ${paint.dim(fit('↑↓ move   space select   a all/none   enter continue   q quit', columns - 2))}`,

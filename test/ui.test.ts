@@ -97,3 +97,8 @@ test('a window too small to show the choice says so', () => {
   }
   assert.equal(tooSmall(12, 40), false);
 });
+
+test('the warning has its own line, so a long reason cannot push it out of view', () => {
+  const one = { ...item('a', true), why: 'Long reason '.repeat(10), cost: 'Contains finished files (App.dmg)' };
+  assert.ok(renderPicker(start([one]), { ...view, columns: 50 }).some(line => line.includes('Contains finished files (App.dmg)')));
+});
