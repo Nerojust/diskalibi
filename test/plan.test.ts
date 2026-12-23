@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { test } from 'node:test';
@@ -81,7 +82,7 @@ test('build folders are judged by the age of their project', async t => {
   await age(join(home, 'work/active/src/index.js'), 1);
   const { items } = await make(home);
   assert.deepEqual(items.map(item => item.path), [join(home, 'work/old/node_modules')]);
-  assert.deepEqual(items[0]!.action, { type: 'trash' });
+  assert.deepEqual(items[0]!.action, { type: 'delete' });
 });
 
 test('a mounted device inside an item keeps it out of the plan', async t => {
@@ -126,7 +127,7 @@ test('old large files, installers and app caches are offered for review only', a
   for (const item of items) {
     assert.equal(item.review, true);
     assert.equal(item.selected, false);
-    assert.deepEqual(item.action, { type: 'trash' });
+    assert.deepEqual(item.action, { type: 'delete' });
   }
 });
 
@@ -141,7 +142,7 @@ test('leftovers from removed apps are offered for review only', async t => {
   assert.equal(items[0]!.ruleId, 'app-leftovers');
   assert.equal(items[0]!.selected, false);
   assert.equal(items[0]!.review, true);
-  assert.deepEqual(items[0]!.action, { type: 'trash' });
+  assert.deepEqual(items[0]!.action, { type: 'delete' });
 });
 
 test('caches skipped because a tool is running come first, with their size', async t => {
@@ -156,4 +157,41 @@ test('caches skipped because a tool is running come first, with their size', asy
 
 test('Gradle build folders warn about finished apps inside', () => {
   assert.match(KINDS.find(kind => kind.id === 'gradle-build')!.cost, /APK/);
+});
+
+test('trash option sends items to the Trash and leaves out command rules', async t => {
+  const home = await tempHome(t);
+  await put(join(home, '.gradle/caches/8.1/file'), 2 * MB);
+  await put(join(home, '.npm/_cacache/file'), 2 * MB);
+  await age(home, 20);
+  const { items, skipped } = await make(home, { trash: true });
+  assert.deepEqual(items.map(item => [item.ruleId, item.action.type]), [['gradle', 'trash']]);
+  assert.match(skipped[0]!.reason, /only delete permanently/);
+});
+
+test('leaves alone a build folder with files tracked by git', async t => {
+  const home = await tempHome(t);
+  for (const name of ['tracked', 'ignored']) {
+    const project = join(home, name);
+    await put(join(project, 'build/file'), 2 * MB);
+    await put(join(project, 'build.gradle'), 10);
+    execFileSync('git', ['init', '-q', project]);
+    if (name === 'tracked') execFileSync('git', ['-C', project, 'add', '-f', 'build/file']);
+    await age(project, 30);
+  }
+  const { items, skipped } = await make(home);
+  assert.deepEqual(items.map(item => item.path), [join(home, 'ignored/build')]);
+  assert.match(skipped[0]!.reason, /tracked by git/);
+});
+
+test('an Android build holding a release app needs a decision', async t => {
+  const home = await tempHome(t);
+  for (const [name, file] of [['shipped', 'outputs/bundle/release/app-release.aab'], ['plain', 'outputs/apk/debug/app-debug.apk']] as const) {
+    await put(join(home, name, 'build', file), 2 * MB);
+    await put(join(home, name, 'build.gradle'), 10);
+  }
+  await age(home, 30);
+  const { items } = await make(home);
+  assert.deepEqual(items.map(item => [item.name, item.selected]), [['Gradle build: plain', true], ['Gradle build: shipped', false]]);
+  assert.match(items[1]!.cost, /release/);
 });

@@ -20,7 +20,8 @@ Desktop, Documents, Downloads and other private folders are searched only with `
 
 ## What it promises
 - Nothing is removed until you confirm. Items that need your decision start unticked.
-- Only rebuildable caches are deleted for good. Everything else goes to the Trash.
+- What you confirm is deleted permanently, so the space comes back straight away. Use `--trash` if you want an undo.
+- Build folders containing files tracked by git are left alone. Android builds holding a release APK or AAB start unticked.
 - Anything changed in the last 14 days is left alone, as is a known cache whose tool is running.
 - It never follows links, never touches another disk or a connected iPhone, and never asks for your password.
 - Photos, Mail, Messages, keys and cloud-synced folders are never touched.
@@ -36,7 +37,7 @@ Exit codes: 0 finished, 1 something could not be removed, 2 nothing done (wrong 
 
 ## Known limits
 - The first run has no history, so growth is estimated from file creation dates.
-- Items in the Trash still use space until you empty it.
+- With `--trash`, space comes back only when you empty the Trash, and caches cleared by their own tool (npm, Yarn, pnpm, CocoaPods, Homebrew) are left out.
 - Running through `npx` updates npm's cache, so that cache will usually be reported as recently used.
 - Custom cache locations are not detected.
 

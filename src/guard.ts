@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import { inside } from './history.ts';
 import { buildFolderKind } from './projects.ts';
 import { deviceOfPath, PRIVATE } from './scan.ts';
-import type { Action, Identity } from './types.ts';
+import type { Identity } from './types.ts';
 
 export type Verdict = { ok: true; identity: Identity } | { ok: false; reason: string };
 
@@ -14,12 +14,11 @@ export type CheckOptions = {
   /** The location the item was found in. It must still be there. */
   within: string;
   expect?: Identity;
-  action?: Action['type'];
   deviceOf?: (path: string) => Promise<number>;
   mounts?: () => Promise<string[]>;
 };
 
-/** Personal folders where a single file or a build folder may go to the Trash. */
+/** Personal folders where only a single file or a build folder may be removed. */
 const PERSONAL = ['Desktop', 'Documents', 'Downloads', 'Movies', 'Music'];
 const NEVER = [
   ...PRIVATE.filter(name => !PERSONAL.includes(name)),
@@ -53,7 +52,7 @@ export async function check(path: string, options: CheckOptions): Promise<Verdic
 const no = (reason: string): Verdict => ({ ok: false, reason });
 
 async function decide(path: string, options: CheckOptions): Promise<Verdict> {
-  const { action = 'delete', expect, deviceOf = deviceOfPath, mounts = systemMounts } = options;
+  const { expect, deviceOf = deviceOfPath, mounts = systemMounts } = options;
   const info = await lstat(path);
   if (info.isSymbolicLink()) return no('it is a link');
   if (!info.isDirectory() && !info.isFile()) return no('it is not a file or folder');
@@ -73,7 +72,6 @@ async function decide(path: string, options: CheckOptions): Promise<Verdict> {
     const personal = join(home, name);
     if (has(personal, real)) return no('it holds personal data');
     if (!has(real, personal)) continue;
-    if (action !== 'trash') return no('items in personal folders can only go to the Trash');
     if (info.isDirectory() && !(await buildFolderKind(real))) return no('it is a personal folder');
   }
 

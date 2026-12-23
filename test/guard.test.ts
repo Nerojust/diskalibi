@@ -86,7 +86,7 @@ test('reads mount points containing spaces', () => {
   assert.throws(() => parseMounts('something else\n'));
 });
 
-test('in personal folders allows only build folders and single files, and only to the Trash', async t => {
+test('in personal folders allows only build folders and single files', async t => {
   const home = await tempHome(t);
   const within = join(home, 'Documents');
   const modules = join(home, 'Documents/app/node_modules');
@@ -96,11 +96,12 @@ test('in personal folders allows only build folders and single files, and only t
   assert.equal(await ok(modules, 'trash'), false, 'no lockfile');
   await put(join(home, 'Documents/app/package-lock.json'), 10);
   assert.equal(await ok(modules, 'trash'), true);
-  assert.equal(await ok(modules, 'delete'), false);
+  assert.equal(await ok(modules, 'delete'), true);
   assert.equal(await ok(join(home, 'Documents/app'), 'trash'), false);
   const file = await put(join(home, 'Documents/film.mov'), 10);
   assert.equal(await ok(file, 'trash'), true);
-  assert.equal(await ok(file, 'delete'), false);
+  assert.equal(await ok(file, 'delete'), true);
+  assert.equal(await ok(join(home, 'Documents/app'), 'delete'), false);
   const inLibrary = await put(join(home, 'Documents/My.photoslibrary/originals/a.jpg'), 10);
   assert.equal(await ok(inLibrary, 'trash'), false);
 });

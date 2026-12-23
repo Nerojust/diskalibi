@@ -19,6 +19,8 @@ export type PlanOptions = {
   home: string;
   rules?: Rule[];
   all?: boolean;
+  /** Move items to the Trash instead of deleting them. */
+  trash?: boolean;
   now?: number;
   limits?: Partial<Limits>;
   signal?: AbortSignal;
@@ -32,7 +34,9 @@ export type PlanOptions = {
 /** What `add` needs to know about one candidate. */
 export type Candidate = {
   ruleId: string; name: string; path: string; within: string;
-  why: string; cost: string; action: Action;
+  why: string; cost: string;
+  /** Set when the tool's own command does the work. */
+  command?: string[];
   review?: boolean; upTo?: boolean;
   /** Judge age by this folder instead, leaving build folders out. */
   project?: string;
@@ -58,7 +62,7 @@ function isRunning(name: string, commands: string[]): boolean {
 }
 
 export async function plan(options: PlanOptions): Promise<Plan> {
-  const { rules = RULES, all = false, now = Date.now(), signal, progress, running = systemProcesses, hasTool = onPath, mounts } = options;
+  const { rules = RULES, all = false, trash = false, now = Date.now(), signal, progress, running = systemProcesses, hasTool = onPath, mounts } = options;
   const limits = { ...LIMITS, ...options.limits };
   const home = await realpath(options.home);
   const items: Item[] = [];
@@ -73,7 +77,7 @@ export async function plan(options: PlanOptions): Promise<Plan> {
 
   async function add(candidate: Candidate): Promise<void> {
     if (signal?.aborted) return;
-    const { ruleId, name, path, within, why, cost, action, review = false, upTo = false, project, smallest = SMALLEST, anyAge } = candidate;
+    const { ruleId, name, path, within, why, cost, command, review = false, upTo = false, project, smallest = SMALLEST, anyAge } = candidate;
     progress?.(`Checking ${name}...`);
     const { bytes, newest, complete } = await measure(path, { signal });
     if (signal?.aborted || bytes < smallest) return;
@@ -84,7 +88,8 @@ export async function plan(options: PlanOptions): Promise<Plan> {
       changed = Math.max(rest.newest, (await lstat(path)).mtimeMs);
     }
     if (!anyAge && now - changed < UNUSED_DAYS * DAY) return skip(name, `used recently (within ${UNUSED_DAYS} days)`, bytes);
-    const verdict = await check(path, { home, within, action: action.type, mounts });
+    const action: Action = command ? { type: 'command', argv: command } : { type: trash ? 'trash' : 'delete' };
+    const verdict = await check(path, { home, within, mounts });
     if (!verdict.ok) return skip(name, verdict.reason, bytes);
     items.push({ ruleId, name, path, within, bytes, why, cost, action, identity: verdict.identity, selected: !review, review, upTo });
   }
@@ -103,13 +108,16 @@ export async function plan(options: PlanOptions): Promise<Plan> {
       skip(rule.name, `${rule.action.argv[0]} is not installed`);
       continue;
     }
-    const action: Action = rule.action.type === 'command'
-      ? { type: 'command', argv: rule.action.argv.map(part => part.replace('<home>', home)) } : rule.action;
+    if (rule.action.type === 'command' && trash) {
+      skip(rule.name, 'its tool can only delete permanently');
+      continue;
+    }
+    const command = rule.action.type === 'command' ? rule.action.argv.map(part => part.replace('<home>', home)) : undefined;
     const paths = rule.items === 'whole' ? [location] : await folders(location);
     for (const path of paths) {
       await add({
         ruleId: rule.id, name: rule.items === 'whole' ? rule.name : `${rule.name}: ${basename(path)}`, path, within: location,
-        why: rule.why, cost: rule.cost, action, review: rule.review, upTo: rule.toolDecides, anyAge: rule.toolDecides,
+        why: rule.why, cost: rule.cost, command, review: rule.review, upTo: rule.toolDecides, anyAge: rule.toolDecides,
       }).catch(() => skip(rule.name, 'it could not be checked'));
     }
   }
@@ -119,7 +127,7 @@ export async function plan(options: PlanOptions): Promise<Plan> {
   for (const path of leftovers) {
     await add({
       ruleId: 'app-leftovers', name: `Leftovers: ${basename(path)}`, path, within: dirname(path), review: true,
-      why: 'No app with this ID was found on this Mac', cost: 'Settings and data for that app, if you reinstall it', action: { type: 'trash' },
+      why: 'No app with this ID was found on this Mac', cost: 'Settings and data for that app, if you reinstall it',
     }).catch(() => {});
   }
 
@@ -129,7 +137,7 @@ export async function plan(options: PlanOptions): Promise<Plan> {
     if (claimed || leftovers.has(path) || basename(path).startsWith('com.apple.')) continue;
     await add({
       ruleId: 'app-caches', name: `App cache: ${basename(path)}`, path, within: caches, smallest: limits.cache, review: true,
-      why: 'Apps are meant to recreate anything stored here', cost: 'The app may be slower at first', action: { type: 'trash' },
+      why: 'Apps are meant to recreate anything stored here', cost: 'The app may be slower at first',
     }).catch(() => {});
   }
 
@@ -138,11 +146,17 @@ export async function plan(options: PlanOptions): Promise<Plan> {
   for (const { ruleId, name, path } of found.projects) {
     const project = dirname(path);
     const kind = KINDS.find(candidate => candidate.id === ruleId)!;
-    await add({ ruleId, name: `${name}: ${basename(project)}`, path, within: project, project, why: 'Rebuilt from the project beside it', cost: kind.cost, action: { type: 'trash' } }).catch(() => {});
+    const tracked = await isTracked(path);
+    if (tracked) {
+      skip(`${name}: ${basename(project)}`, tracked);
+      continue;
+    }
+    const release = ruleId === 'gradle-build' ? await releaseApp(path) : undefined;
+    await add({ ruleId, name: `${name}: ${basename(project)}`, path, within: project, project, why: 'Rebuilt from the project beside it', cost: release ? `Contains a release app (${release}). ${kind.cost}` : kind.cost, review: Boolean(release) }).catch(() => {});
   }
   for (const { ruleId, name, path } of found.files) {
     await add({
-      ruleId, name: `${name}: ${basename(path)}`, path, within: dirname(path), review: true, action: { type: 'trash' },
+      ruleId, name: `${name}: ${basename(path)}`, path, within: dirname(path), review: true,
       why: ruleId === 'installers' ? 'Not needed once the app is installed' : 'Not changed for 90 days or more',
       cost: 'Check you do not need it; this cannot be rebuilt',
     }).catch(() => {});
@@ -155,6 +169,29 @@ export async function plan(options: PlanOptions): Promise<Plan> {
 
 /** The one kind of skip a person can fix right now. */
 const isBusy = (entry: { reason: string }): boolean => entry.reason.includes(' is running;');
+
+/** A folder someone committed is not just build output. Returns why it must stay. */
+async function isTracked(path: string): Promise<string | undefined> {
+  let root = dirname(path);
+  while (!(await access(join(root, '.git')).then(() => true, () => false))) {
+    if (root === dirname(root)) return undefined;
+    root = dirname(root);
+  }
+  try {
+    // fsmonitor is off because a repository's own settings could make it run a program.
+    const { stdout } = await promisify(execFile)('git', ['-c', 'core.fsmonitor=false', '-C', dirname(path), 'ls-files', '-z', '--', `./${basename(path)}`], { maxBuffer: 64_000_000 });
+    return stdout ? 'it contains files tracked by git' : undefined;
+  } catch {
+    return 'git could not confirm it is safe';
+  }
+}
+
+/** Finished release apps may be the only copy of what was shipped. */
+async function releaseApp(build: string): Promise<string | undefined> {
+  const files = await readdir(join(build, 'outputs'), { recursive: true }).catch(() => []);
+  const found = files.find(file => /release/i.test(file) && /\.(apk|aab)$/i.test(file));
+  return found && basename(found);
+}
 
 async function folders(path: string): Promise<string[]> {
   const entries = await readdir(path, { withFileTypes: true }).catch(() => []);

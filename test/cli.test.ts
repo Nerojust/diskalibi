@@ -138,3 +138,20 @@ test('the byline is dimmed only when colour is on', async t => {
   const { text } = await run(await tempHome(t), ['receipt'], { color: true });
   assert.match(text, /\x1b\[2mby Nerojust\x1b\[0m/);
 });
+
+test('says plainly that removal is permanent, and deletes for good', async t => {
+  const { home, gradle } = await withCaches(t);
+  let question = '';
+  const { text } = await run(home, ['clean'], { overrides: quiet, ask: async asked => { question = asked; return 'y'; } });
+  assert.match(question, /Permanently delete .*cannot be undone/s);
+  assert.equal(await exists(gradle), false);
+  assert.doesNotMatch(text, /Trash/);
+});
+
+test('--trash moves items to the Trash instead', async t => {
+  const { home } = await withCaches(t);
+  let question = '';
+  const { text } = await run(home, ['clean', '--trash'], { overrides: quiet, ask: async asked => { question = asked; return 'y'; } });
+  assert.match(question, /Move .* to the Trash/s);
+  assert.match(text, /when you empty the Trash/);
+});

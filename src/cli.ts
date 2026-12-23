@@ -24,6 +24,7 @@ const HELP = `  diskalibi            Show what grew and what is biggest
   diskalibi receipt    Show what the last cleanup really freed
 
   --all                Include Desktop, Documents, Downloads and other private folders
+  --trash              Move items to the Trash instead of deleting them permanently
   --rule <name>        Only this kind of item (repeat for more)
   --yes                Do not ask; needs --rule. Items that need your decision are never included
 
@@ -50,7 +51,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
   try {
     parsed = parseArgs({
       args: argv, allowPositionals: true,
-      options: { all: { type: 'boolean' }, yes: { type: 'boolean' }, rule: { type: 'string', multiple: true }, help: { type: 'boolean', short: 'h' } },
+      options: { all: { type: 'boolean' }, yes: { type: 'boolean' }, trash: { type: 'boolean' }, rule: { type: 'string', multiple: true }, help: { type: 'boolean', short: 'h' } },
     });
   } catch (error) {
     io.out((error as Error).message);
@@ -68,8 +69,8 @@ export async function main(argv: string[], io: Io): Promise<number> {
     io.out(`Unknown command: ${positionals.join(' ')}\n\n${HELP}${RULE_IDS.join(', ')}`);
     return 2;
   }
-  if (command !== 'clean' && (values.yes || values.rule)) {
-    io.out('--yes and --rule only work with: diskalibi clean');
+  if (command !== 'clean' && (values.yes || values.rule || values.trash)) {
+    io.out('--yes, --rule and --trash only work with: diskalibi clean');
     return 2;
   }
   if (command === 'receipt') {
@@ -78,11 +79,11 @@ export async function main(argv: string[], io: Io): Promise<number> {
     else io.out('No cleanup yet. Start with: diskalibi clean');
     return 0;
   }
-  if (command === 'clean') return clean({ all: values.all ?? false, yes: values.yes ?? false, only: values.rule ?? [] }, io);
+  if (command === 'clean') return clean({ all: values.all ?? false, yes: values.yes ?? false, trash: values.trash ?? false, only: values.rule ?? [] }, io);
   return why(values.all ?? false, io);
 }
 
-async function clean({ all, yes, only }: { all: boolean; yes: boolean; only: string[] }, io: Io): Promise<number> {
+async function clean({ all, yes, trash, only }: { all: boolean; yes: boolean; trash: boolean; only: string[] }, io: Io): Promise<number> {
   const unknown = only.find(id => !RULE_IDS.includes(id));
   if (unknown !== undefined) {
     io.out(`Unknown rule: ${unknown}\nRules: ${RULE_IDS.join(', ')}`);
@@ -98,7 +99,7 @@ async function clean({ all, yes, only }: { all: boolean; yes: boolean; only: str
     return 2;
   }
 
-  const found = await plan({ home: io.home, all, signal: io.signal, progress: io.progress, ...io.overrides?.plan });
+  const found = await plan({ home: io.home, all, trash, signal: io.signal, progress: io.progress, ...io.overrides?.plan });
   if (io.signal?.aborted) {
     io.out('Stopped. Nothing was removed.');
     return 130;
@@ -115,7 +116,8 @@ async function clean({ all, yes, only }: { all: boolean; yes: boolean; only: str
     }
     for (;;) {
       const ticked = items.filter(item => item.selected);
-      const answer = (await io.ask(`\nNothing has been removed. ${ticked.length} ticked, ${size(total(ticked))}.\nType a number to tick or untick it, or continue? (y/N) `)).trim().toLowerCase();
+      const count = `${ticked.length} ${ticked.length === 1 ? 'item' : 'items'}`;
+      const answer = (await io.ask(`\nNothing has been removed yet. Type a number to tick or untick an item.\n${trash ? `Move ${count} (${size(total(ticked))}) to the Trash?` : `Permanently delete ${count} (${size(total(ticked))})? This cannot be undone.`} (y/N) `)).trim().toLowerCase();
       const item = /^\d+$/.test(answer) ? items[Number(answer) - 1] : undefined;
       if (item) {
         item.selected = !item.selected;
@@ -153,8 +155,7 @@ function line(item: Item, index: number): string {
 
 function printPlan(items: Item[], skipped: Plan['skipped'], io: Io): void {
   const print = (item: Item) => {
-    const how = item.action.type === 'trash' ? 'Goes to the Trash.' : 'Deleted for good.';
-    io.out(`${line(item, items.indexOf(item))}\n        ${show(item.path, io.home)}\n        ${item.why}. ${item.cost}. ${how}`);
+    io.out(`${line(item, items.indexOf(item))}\n        ${show(item.path, io.home)}\n        ${item.why}. ${item.cost}.`);
   };
   const safe = items.filter(item => !item.review);
   const review = items.filter(item => item.review);

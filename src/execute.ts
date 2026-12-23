@@ -77,7 +77,7 @@ export async function execute(items: Item[], options: ExecuteOptions): Promise<R
 async function remove(item: Item, home: string, tools: Tools): Promise<Outcome> {
   const { path, ruleId, action, within, identity } = item;
   const done = (result: Outcome['result'], bytes: number, reason?: string): Outcome => ({ path, ruleId, bytes, result, ...(reason && { reason }) });
-  const verdict = await check(path, { home, within, expect: identity, action: action.type, mounts: tools.mounts });
+  const verdict = await check(path, { home, within, expect: identity, mounts: tools.mounts });
   if (!verdict.ok) return done('skipped', 0, verdict.reason);
   const size = action.type === 'command' ? await sizeNow(path) : item.bytes;
   try {
