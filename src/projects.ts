@@ -95,18 +95,22 @@ export function inspector(root: string, kindId?: string) {
 }
 
 /** Asks git about a build folder. Returns why it must stay, if it must. */
-export async function gitProblem(path: string): Promise<string | undefined> {
+export async function gitProblem(path: string, limit = 10_000): Promise<string | undefined> {
   let root = dirname(path);
   while (!(await exists(join(root, '.git')))) {
     if (root === dirname(root)) return undefined;
     root = dirname(root);
   }
   // Settings such as GIT_DIR would point git at a different project.
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
+  const env = {
+    ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_'))),
+    // Never download missing pieces: a project's own settings choose the program that does it. The second is for older git.
+    GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '',
+  };
   const ask = async (...flags: string[]) => (await promisify(execFile)('git', [
     // fsmonitor is off because a repository's own settings could make it run a program.
     '-c', 'core.fsmonitor=false', '-C', dirname(path), 'ls-files', '-z', ...flags, '--', `:(icase)${basename(path)}`,
-  ], { env, maxBuffer: 64_000_000 })).stdout;
+  ], { env, maxBuffer: 64_000_000, timeout: limit, killSignal: 'SIGKILL' })).stdout;
   try {
     if (await ask('--cached')) return 'it contains files tracked by git';
     if (await ask('--others', '--exclude-standard', '--directory')) return 'it contains files git is not ignoring';

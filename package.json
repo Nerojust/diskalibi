@@ -1,6 +1,6 @@
 {
   "name": "diskalibi",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Explains what filled your Mac's disk, removes what is safe, and proves what was freed.",
   "license": "Apache-2.0",
   "author": "Nerojust",
