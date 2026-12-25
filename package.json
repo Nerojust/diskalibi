@@ -1,6 +1,6 @@
 {
   "name": "diskalibi",
-  "version": "0.3.0-next.1",
+  "version": "0.3.0-next.2",
   "description": "Explains what filled your disk, removes what you choose, and measures what was freed. Mac and Linux; on Windows, the report only.",
   "license": "Apache-2.0",
   "author": "Nerojust",
