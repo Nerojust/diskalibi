@@ -27,6 +27,12 @@ What differs between systems is in `src/platform.ts`, `src/linux.ts` and `src/wi
 6. Names from disk are never printed raw.
 7. It makes no network requests, and stops git from making any.
 
+## Easy to misread
+- `isTracked` returning false is the careful answer, also when git fails: the item then needs a decision. Returning true would call it rebuildable.
+- `destroy` does not compare a moved file's ctime, because the move itself changes it. It compares the ctime from just before the move with the reviewed date.
+- Reasons in outcomes hold raw names. They are cleaned where they are printed, in `src/cli.ts`.
+- The user's own git settings are read on purpose: they hold `safe.directory` and their ignore file. Only a project's settings are distrusted.
+
 ## Known limits
 Please don't report these as new, but do say if one is worse than described.
 - Node cannot delete through an open folder. If another program swaps an inner folder for a link, or mounts a disk there, during the deletion itself, the deletion may follow it.
@@ -36,7 +42,7 @@ Please don't report these as new, but do say if one is worse than described.
 - Bun's binary lockfile (`bun.lockb`) is searched for any mention of a package's name, not the whole name.
 - npm and Yarn follow their own settings. A `yarn-path` setting runs that program, as it does in normal use.
 - Sensitive files are recognised by name, not by content.
-- "Leftovers" depend on Spotlight. An app on a disconnected disk, or one outside the Applications folders whose ID cannot be read, looks missing. These items always need a decision.
+- "Leftovers" depend on Spotlight. An app on a disconnected disk, or one outside the Applications folders whose ID cannot be read, looks missing. So does a program that is not an app, such as a background service. These items always need a decision.
 - Files open in other programs are not detected in general. A mounted disk image can be offered.
 - Linux: programs of other accounts can be hidden, and `chattr +i` is not detected.
 - Containers are known only through Docker and Podman. If either is broken in a way that looks like "not installed", and its engine is not seen running, it counts as not installed.

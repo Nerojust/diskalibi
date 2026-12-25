@@ -68,7 +68,7 @@ It tries very hard not to.
 
 - **Nothing is picked for you**, and nothing goes until you say yes.
 - **Deleting is permanent.** Not sure? Press `t` and use the Trash. The space comes back when you empty it.
-- **Anything changed in the last 14 days is left alone.** So are caches whose tool is running, and folders that running Docker or Podman containers use. If Docker or Podman is running but doesn't answer, everything is left alone.
+- **Anything changed in the last 14 days is left alone.** So are caches whose tool is running, and folders that running Docker or Podman containers use. If it can see that Docker or Podman is running but gets no answer, everything is left alone.
 - **It looks twice.** Just before deleting, it moves the item aside, checks that it's the same one and that nothing inside changed, and puts it back if anything did. (npm and Yarn empty their own caches, so those get the check but not the move.)
 - **No half jobs, as far as it can tell.** If part of a folder is locked, the whole folder is left alone. A disk error, a power cut or a forced quit can still stop it halfway. Then look beside the original for a hidden item whose name starts with `.diskalibi-`.
 - **Build folders get searched first.** If git tracks something inside, or doesn't ignore it, the folder is left alone. So are projects that use Mercurial, Subversion or Jujutsu without git. If git doesn't track the project at all, nothing proves a folder can be rebuilt, so you decide. Gradle, Rust, Next.js and Dart folders are also checked for common kinds of key, database, document and finished app. If one turns up, you're asked to decide.

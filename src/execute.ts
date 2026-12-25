@@ -111,6 +111,7 @@ async function itemProblem(item: Item, home: string, platform: Platform): Promis
     && Number.isFinite(identity?.dev) && Number.isFinite(identity?.ino) && typeof newest === 'number' && !Number.isNaN(newest) && Array.isArray(item.processes);
   if (!known) return 'its details are incomplete';
   if (project !== dirname(path) && (project || await buildFolderKind(path))) return 'its project is missing or wrong';
+  if (project && (typeof item.projectNewest !== 'number' || Number.isNaN(item.projectNewest))) return 'the date of its project is missing or wrong';
   if (action.type !== 'command') return undefined;
   const real = await realpath(home);
   const caches = platform.caches(real);

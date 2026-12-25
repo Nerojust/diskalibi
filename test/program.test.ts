@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { biggest } from '../src/cli.ts';
 import { saveScan } from '../src/history.ts';
 import { pick } from '../src/picker.ts';
-import { gitProblem } from '../src/projects.ts';
+import { gitProblem, isTracked } from '../src/projects.ts';
 import type { Item, Scan } from '../src/types.ts';
 import { clear } from '../src/ui.ts';
 import { cleaningTest, execute, MAC, main, onWindows, put, tempHome } from './helpers.ts';
@@ -151,4 +151,34 @@ cleaningTest('the list of what was removed does not grow for ever', async t => {
   await put(log, 1_100_000);
   await execute([thing(false)], { home, settleMs: 0, tools: { free: async () => 0, snapshots: async () => 0, running: async () => [], mounts: async () => [] } });
   assert.ok((await readFile(log)).length < 10_000);
+});
+
+test('programs named in a stranger\'s git settings are not run', { skip: onWindows }, async t => {
+  const home = await tempHome(t);
+  const repo = join(home, 'app');
+  const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { stdio: 'ignore' });
+  for (const file of ['build/a', 'build.gradle', 'ran/x', 'hooks/x']) await put(join(file.startsWith('build') ? repo : home, file), 10);
+  await writeFile(join(repo, '.gitattributes'), '* filter=evil diff=evil\n');
+  await writeFile(join(repo, '.gitignore'), 'build\n');
+  git('init', '-q');
+  git('add', '-A');
+  const evil = async (name: string) => {
+    const path = join(home, 'hooks', name);
+    await writeFile(path, `#!/bin/sh\ntouch "${home}/ran/${name}"\n`);
+    await chmod(path, 0o755);
+    return path;
+  };
+  const keys = ['core.pager', 'pager.ls-files', 'pager.rev-parse', 'core.sshCommand', 'core.gitProxy', 'core.fsmonitor', 'core.askPass', 'core.alternateRefsCommand', 'diff.external', 'diff.evil.textconv', 'filter.evil.clean', 'filter.evil.process', 'credential.helper'];
+  const commands = await Promise.all(keys.map(evil));
+  for (const hook of ['post-index-change', 'reference-transaction']) await evil(hook);
+  await put(join(repo, 'build.gradle'), 20); // Changed, so git has a reason to run its filters.
+  for (const [index, key] of keys.entries()) git('config', key, commands[index]!);
+  git('config', 'core.hooksPath', join(home, 'hooks'));
+  await rm(join(home, 'ran'), { recursive: true });
+  await mkdir(join(home, 'ran'));
+  assert.equal(await gitProblem(join(repo, 'build')), undefined);
+  assert.equal(await isTracked(join(repo, 'build')), true);
+  assert.deepEqual(await readdir(join(home, 'ran')), []);
+  try { git('diff', '--stat'); } catch {} // Fails, but proves the trap works.
+  assert.notDeepEqual(await readdir(join(home, 'ran')), []);
 });

@@ -303,3 +303,15 @@ test('package names are matched whole, in every kind of lockfile', async t => {
     }
   }
 });
+
+test('a build folder whose project date makes no sense is refused', async t => {
+  const home = await tempHome(t);
+  await gradle(home, 'tmp/a');
+  const one = { ...await item(join(home, 'app/build')), project: join(home, 'app') };
+  for (const projectNewest of [undefined, null, NaN, 'later']) {
+    const outcome = await remove({ ...one, projectNewest } as Item, home);
+    assert.equal(outcome.result, 'skipped', String(projectNewest));
+    assert.match(outcome.reason!, /project/);
+  }
+  assert.equal(await exists(join(one.path, 'file')), true);
+});
